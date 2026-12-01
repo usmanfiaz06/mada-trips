@@ -20,7 +20,8 @@ export type FlightItem = {
   fromCode: string; fromCity: string; toCode: string; toCity: string;
   fromTerminal: string; toTerminal: string;   // optional departure / arrival terminal
   departDate: string; departTime: string; arriveDate: string; arriveTime: string;
-  cabin: string; baggage: string;
+  cabin: string; baggage: string;      // checked baggage, e.g. "2 × 23kg"
+  cabinBaggage?: string;               // carry-on / cabin baggage, e.g. "7kg"
 };
 // A layover is its own explicit step between flights: where, how long, and an optional note.
 export type LayoverItem = { kind: "layover"; place: string; duration: string; note: string };
@@ -94,7 +95,7 @@ export const DEFAULT_COMPANY: Company = {
 
 export const blankFlight = (): FlightItem => ({
   kind: "flight", airline: "", airlineCode: "", flightNo: "", fromCode: "", fromCity: "", toCode: "", toCity: "",
-  fromTerminal: "", toTerminal: "", departDate: "", departTime: "", arriveDate: "", arriveTime: "", cabin: "Economy", baggage: "",
+  fromTerminal: "", toTerminal: "", departDate: "", departTime: "", arriveDate: "", arriveTime: "", cabin: "Economy", baggage: "", cabinBaggage: "",
 });
 export const blankLayover = (place = ""): LayoverItem => ({ kind: "layover", place, duration: "", note: "" });
 export const returnDivider = (): DividerItem => ({ kind: "divider", label: "Return" });
