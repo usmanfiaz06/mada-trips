@@ -65,6 +65,15 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
   const credit = approvals.find((a) => a.kind === "credit");
   const refund = approvals.find((a) => a.kind === "refund" && a.status === "pending");
   const voidReq = approvals.find((a) => a.kind === "void" && a.status === "pending");
+  // The applied refund (if any): how much actually went back to the customer, and the fees each side kept.
+  const refundDone = b.status === "refunded" ? approvals.find((a) => a.kind === "refund" && a.status === "approved") : undefined;
+  const refundFees = (refundDone?.payload as { supplierFee?: number; clientFee?: number } | null) ?? null;
+  const refundSummary = refundDone ? (() => {
+    const clientFee = Math.max(0, Math.round(refundFees?.clientFee ?? 0));
+    const supplierFee = Math.max(0, Math.round(refundFees?.supplierFee ?? 0));
+    return { received: cleared, clientFee, refundedToClient: Math.max(0, cleared - clientFee),
+      supplierPaid: b.netCost, supplierFee, returnedBySupplier: Math.max(0, b.netCost - supplierFee) };
+  })() : null;
   const path = `/adminwork/sales/${id}`;
 
   const steps: JourneyStep[] = [
@@ -208,6 +217,28 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                 methods={Object.entries(METHOD).map(([k, v]) => ({ k, label: v }))} accounts={accOpts} staff={people} myUserId={u.id} />
             )}
           </Card>
+
+          {refundSummary && (
+            <Card>
+              <CardHead title={t("Refund")} hint={t("This sale was refunded — it's off the books. Here's what moved.")}
+                action={<Badge tone="neutral">{t("Refunded")}</Badge>} />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="rounded-2xl bg-surface-2 p-4 ring-1 ring-line">
+                  <div className="text-[12px] font-medium uppercase tracking-wide text-ink-3">{t("Customer")}</div>
+                  <div className="mt-2 flex items-baseline justify-between"><span className="text-[13px] text-ink-2">{t("Received from client")}</span><span className="num text-[14px]" dir="ltr">{sar(refundSummary.received)}</span></div>
+                  {refundSummary.clientFee > 0 && <div className="mt-1.5 flex items-baseline justify-between"><span className="text-[13px] text-ink-3">{t("Cancellation fee we kept")}</span><span className="num text-[13px] text-ink-3" dir="ltr">− {sar(refundSummary.clientFee)}</span></div>}
+                  <div className="mt-2 flex items-baseline justify-between border-t border-line pt-2"><span className="text-[13px] font-medium">{t("Refunded to customer")}</span><span className="num text-[16px] font-medium text-bad" dir="ltr">{sar(refundSummary.refundedToClient)}</span></div>
+                </div>
+                <div className="rounded-2xl bg-surface-2 p-4 ring-1 ring-line">
+                  <div className="text-[12px] font-medium uppercase tracking-wide text-ink-3">{t("Supplier")}</div>
+                  <div className="mt-2 flex items-baseline justify-between"><span className="text-[13px] text-ink-2">{t("Paid to supplier")}</span><span className="num text-[14px]" dir="ltr">{sar(refundSummary.supplierPaid)}</span></div>
+                  {refundSummary.supplierFee > 0 && <div className="mt-1.5 flex items-baseline justify-between"><span className="text-[13px] text-ink-3">{t("Supplier kept (penalty)")}</span><span className="num text-[13px] text-ink-3" dir="ltr">− {sar(refundSummary.supplierFee)}</span></div>}
+                  <div className="mt-2 flex items-baseline justify-between border-t border-line pt-2"><span className="text-[13px] font-medium">{t("Returned by supplier")}</span><span className="num text-[16px] font-medium text-ok" dir="ltr">{sar(refundSummary.returnedBySupplier)}</span></div>
+                </div>
+              </div>
+              <p className="mt-3 text-[12px] text-ink-3">{t("Net kept on this cancellation: {v} (what the client paid in fees minus the supplier's penalty). The sale's original margin no longer counts toward profit.", { v: sar(refundSummary.clientFee - refundSummary.supplierFee) })}</p>
+            </Card>
+          )}
 
           {b.netCost > 0 && (
             <Card>
