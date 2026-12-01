@@ -677,3 +677,24 @@ export const documents = pgTable("documents", {
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
 }, (t) => [index("documents_created_idx").on(t.createdAt), index("documents_type_idx").on(t.type)]);
+
+/* ───────────── Client statements ───────────── */
+// A consolidated statement of account for a corporate client: the tickets issued to them over a period,
+// on one branded A4 document. Each included booking is tagged with this statement's id (bookings.invoice_id)
+// so it isn't billed twice. `showCost` records whether the printed statement includes our cost + margin.
+export const clientStatements = pgTable("client_statements", {
+  id: id(),
+  ref: text("ref").notNull().unique(),               // STMT-1001
+  clientId: uuid("client_id").notNull().references(() => clients.id),
+  title: text("title").notNull().default("Statement of Account"),
+  periodStart: date("period_start"),
+  periodEnd: date("period_end"),
+  showCost: boolean("show_cost").notNull().default(false),
+  note: text("note"),
+  subtotal: money("subtotal").notNull().default(0),   // Σ selling price of the included tickets
+  costTotal: money("cost_total").notNull().default(0),// Σ our net cost
+  ticketCount: integer("ticket_count").notNull().default(0),
+  status: text("status").notNull().default("issued"), // issued | cancelled
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [index("client_statements_client_idx").on(t.clientId, t.createdAt)]);
