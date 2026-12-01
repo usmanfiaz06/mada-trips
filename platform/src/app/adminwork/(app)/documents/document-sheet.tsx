@@ -228,16 +228,26 @@ function Itinerary({ d, locale }: { d: ItineraryData; locale: string }) {
   const items = itineraryItems(d);
   const flights = items.filter((it): it is FlightItem => it.kind === "flight");
   const first = flights[0], last = flights[flights.length - 1];
-  const roundTrip = items.some((it) => it.kind === "divider") || (!!first && !!last && !!first.fromCode && first.fromCode === last.toCode && flights.length > 1);
+  const dividerIdx = items.findIndex((it) => it.kind === "divider");
+  const roundTrip = dividerIdx >= 0 || (!!first && !!last && !!first.fromCode && first.fromCode === last.toCode && flights.length > 1);
+  // The hero shows where this trip is actually going. For a round trip that's the turnaround (the outbound's
+  // final destination, e.g. RUH → DXB), not the last leg's arrival — which is home, so it would read RUH → RUH.
+  const outbound = dividerIdx >= 0
+    ? items.slice(0, dividerIdx).filter((it): it is FlightItem => it.kind === "flight")
+    : (() => {
+        const retIdx = flights.findIndex((f, i) => i > 0 && !!f.toCode && f.toCode === first?.fromCode);
+        return retIdx > 0 ? flights.slice(0, retIdx) : flights;
+      })();
+  const turn = (roundTrip ? outbound[outbound.length - 1] : last) ?? last;
   const stops = Math.max(0, flights.length - 1);
   const pill = roundTrip ? "Round trip" : stops === 0 ? "Direct" : `${stops} stop${stops > 1 ? "s" : ""}`;
   return (
     <div>
-      {first && (
+      {first && turn && (
         <RouteHero
           big
           left={first.fromCode || "—"} leftSub={[first.fromCity, fmtD(first.departDate, locale)].filter(Boolean).join(" · ")} leftTime={first.departTime}
-          right={last.toCode || "—"} rightSub={[last.toCity, fmtD(last.arriveDate, locale)].filter(Boolean).join(" · ")} rightTime={last.arriveTime}
+          right={turn.toCode || "—"} rightSub={[turn.toCity, fmtD(turn.arriveDate, locale)].filter(Boolean).join(" · ")} rightTime={turn.arriveTime}
           pill={pill} Icon={Plane}
         />
       )}
@@ -275,7 +285,7 @@ function FlightCard({ s, locale }: { s: FlightItem; locale: string }) {
           <AirlineLogo code={s.airlineCode} name={s.airline} />
           <div style={{ fontSize: 13, fontWeight: 700, color: GREEN }}>{[s.airline, s.flightNo].filter(Boolean).join(" ") || "Flight"}</div>
         </div>
-        <div style={{ fontSize: 11, color: SUB, whiteSpace: "nowrap" }}>{[s.cabin, s.baggage && `${s.baggage} bags`].filter(Boolean).join(" · ")}</div>
+        <div style={{ fontSize: 11, color: SUB, whiteSpace: "nowrap" }}>{[s.cabin, s.baggage && `${s.baggage} checked`, s.cabinBaggage && `${s.cabinBaggage} cabin`].filter(Boolean).join(" · ")}</div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 12 }}>
         <div>

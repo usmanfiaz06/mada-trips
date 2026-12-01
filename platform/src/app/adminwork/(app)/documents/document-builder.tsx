@@ -379,7 +379,8 @@ function ItineraryForm({ d, set }: { d: ItineraryData; set: (f: (p: ItineraryDat
                   <Txt label={t("Arrives — date")} value={it.arriveDate} onChange={(v) => patchItem(i, { arriveDate: v })} placeholder="2026-11-20" />
                   <Txt label={t("Arrives — time")} value={it.arriveTime} onChange={(v) => patchItem(i, { arriveTime: v })} placeholder="10:15" />
                   <Sel label={t("Cabin")} value={it.cabin} onChange={(v) => patchItem(i, { cabin: v })} options={CABINS} />
-                  <Txt label={t("Baggage")} value={it.baggage} onChange={(v) => patchItem(i, { baggage: v })} placeholder="2 × 23kg" />
+                  <Txt label={t("Checked baggage")} value={it.baggage} onChange={(v) => patchItem(i, { baggage: v })} placeholder="2 × 23kg" />
+                  <Txt label={t("Carry-on baggage")} value={it.cabinBaggage ?? ""} onChange={(v) => patchItem(i, { cabinBaggage: v })} placeholder="7kg" />
                 </div>
               </div>
             );
