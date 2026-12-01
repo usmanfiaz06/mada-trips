@@ -7,6 +7,8 @@ import { requireUser, can } from "@/lib/auth";
 import { getT } from "@/lib/i18n";
 import { clientExposure } from "@/lib/finance";
 import { querySales } from "@/lib/sales-query";
+import { listStatements, billableBookings } from "@/lib/statements";
+import { FileText } from "lucide-react";
 import { BOOKING_STATUS, CLIENT_TYPE } from "@/lib/labels";
 import { fmtDate } from "@/lib/dates";
 import { amountInput, sar } from "@/lib/money";
@@ -26,10 +28,12 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const L = t.locale;
   const [c] = await db.select().from(schema.clients).where(eq(schema.clients.id, id));
   if (!c) notFound();
-  const [exposure, sales, pendingLimit] = await Promise.all([
+  const [exposure, sales, pendingLimit, statements, billable] = await Promise.all([
     clientExposure(db, id), querySales(u, { clientId: id, limit: 25 }),
     db.select().from(schema.approvalRequests).where(and(eq(schema.approvalRequests.entityId, id), eq(schema.approvalRequests.status, "pending"))).orderBy(desc(schema.approvalRequests.createdAt)),
+    listStatements(db, id), billableBookings(db, id),
   ]);
+  const billableTotal = billable.reduce((s, b) => s + b.sell, 0);
   const ct = CLIENT_TYPE[c.type];
   const left = c.creditLimit - exposure;
 
@@ -39,7 +43,12 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
       <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div><Badge tone={ct.tone}>{t(ct.label)}</Badge><h1 className="mt-2 text-[34px] font-[380] leading-none tracking-[-0.035em]">{c.name}</h1>
           <p className="mt-2 text-[14px] text-ink-3">{[c.contactPerson, c.phone, c.email].filter(Boolean).join(" · ")}</p></div>
-        {can(u, "sales.create") && <LinkButton href={`/adminwork/sales/new?client=${c.id}`} variant="primary"><Plus className="size-4" />{t("New sale")}</LinkButton>}
+        {can(u, "sales.create") && (
+          <div className="flex items-center gap-2">
+            {billable.length > 0 && <LinkButton href={`/adminwork/clients/${c.id}/statement/new`} variant="outline"><FileText className="size-4" />{t("Statement")}{` · ${billable.length}`}</LinkButton>}
+            <LinkButton href={`/adminwork/sales/new?client=${c.id}`} variant="primary"><Plus className="size-4" />{t("New sale")}</LinkButton>
+          </div>
+        )}
       </header>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-4">
@@ -60,6 +69,29 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
               </tbody>
             </Table>
           </Card>
+          {(statements.length > 0 || billable.length > 0) && (
+            <Card pad={false}>
+              <div className="flex items-center justify-between p-6 pb-3">
+                <CardHead className="mb-0" title={t("Statements")} hint={billable.length > 0 ? t("{n} tickets un-billed · {v}", { n: billable.length, v: sar(billableTotal) }) : t("All issued tickets billed")} />
+                {can(u, "sales.create") && billable.length > 0 && <LinkButton href={`/adminwork/clients/${c.id}/statement/new`} variant="outline" size="sm"><Plus className="size-4" />{t("New")}</LinkButton>}
+              </div>
+              {statements.length > 0 ? (
+                <Table>
+                  <thead><tr><Th>{t("Reference")}</Th><Th>{t("Tickets")}</Th><Th align="end">{t("Amount")}</Th><Th>{t("Status")}</Th></tr></thead>
+                  <tbody>
+                    {statements.map((s) => (
+                      <tr key={s.id} className="hover:bg-surface-2">
+                        <Td><Link href={`/adminwork/clients/${c.id}/statement/${s.id}`} className="num font-medium text-ink hover:underline">{s.ref}</Link><span className="block text-[12px] text-ink-3">{fmtDate(s.createdAt, L)}</span></Td>
+                        <Td>{s.ticketCount}</Td>
+                        <Td align="end"><span className="num" dir="ltr">{sar(s.subtotal)}</span></Td>
+                        <Td><Badge tone={s.status === "cancelled" ? "bad" : "ok"}>{t(s.status === "cancelled" ? "Cancelled" : "Issued")}</Badge></Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              ) : <p className="px-6 pb-6 text-[13px] text-ink-3">{t("No statements yet. Bill the un-billed tickets above into one branded statement.")}</p>}
+            </Card>
+          )}
           {can(u, "clients.manage") ? (
             <Card><CardHead title={t("Details")} />
               <ActionForm action={updateClient}><input type="hidden" name="id" value={c.id} /><ClientFields c={c} />
