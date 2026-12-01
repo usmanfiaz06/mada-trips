@@ -94,7 +94,7 @@ export function DocumentSheet({ type, refNo, date, data, locale = "en" }: {
   const hero = (type === "itinerary" || type === "transport" || type === "voucher") ? d.heroImage : "";
   const tShadow = hero ? "0 1px 3px rgba(0,0,0,0.55)" : "none";
   return (
-    <div className="sheet relative mx-auto flex flex-col bg-white shadow-card" style={{ color: INK, WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
+    <div className="sheet relative mx-auto flex flex-col bg-white shadow-card" style={{ color: INK, overflow: "clip", WebkitPrintColorAdjust: "exact", printColorAdjust: "exact" }}>
       {/* Header — a destination photo (when added) under a deep-green scrim, else a branded green gradient */}
       <div style={{ position: "relative", overflow: "hidden", color: "#fff", background: "linear-gradient(130deg, #16281f 0%, #1e352d 52%, #2a473c 100%)" }}>
         {hero && <img src={hero} alt="" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />}
