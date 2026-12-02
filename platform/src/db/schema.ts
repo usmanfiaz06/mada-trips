@@ -730,3 +730,35 @@ export const refunds = pgTable("refunds", {
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("refunds_booking_idx").on(t.bookingId), index("refunds_supplier_status_idx").on(t.supplierStatus)]);
+
+/* ───────────── Sale imports ───────────── */
+// A booking captured from outside (a forwarded/BCC'd supplier email, or an uploaded confirmation) that becomes
+// a ready-filled DRAFT sale. The booking details (PNR, pax, flights, supplier) are parsed automatically; the
+// agent supplies the cost + selling price + client (via a short code in the email, or on the confirm screen).
+// Nothing hits the books until an agent confirms it into a real sale.
+export const saleImports = pgTable("sale_imports", {
+  id: id(),
+  ref: text("ref").notNull().unique(),               // IMP-1001
+  source: text("source").notNull().default("upload"), // email | upload
+  status: text("status").notNull().default("pending"), // pending | confirmed | dismissed
+  fromEmail: text("from_email"),
+  subject: text("subject"),
+  rawText: text("raw_text"),                          // the email body / pasted text, for reference
+  serviceType: text("service_type").notNull().default("flight"),
+  supplier: text("supplier"),
+  pnr: text("pnr"),
+  ticketNumbers: text("ticket_numbers"),
+  passengers: text("passengers"),
+  travellers: jsonb("travellers").notNull().default([]),
+  description: text("description"),
+  travelDate: date("travel_date"),
+  details: jsonb("details").notNull().default({}),    // parsed itinerary, carried onto the booking/document
+  netCost: money("net_cost"),                         // parsed from the code if given, else null
+  sellPrice: money("sell_price"),
+  clientHint: text("client_hint"),                    // text from the code, e.g. "KEO"
+  matchedClientId: uuid("matched_client_id").references(() => clients.id),
+  bookingId: uuid("booking_id").references(() => bookings.id), // set once confirmed into a sale
+  createdBy: uuid("created_by").references(() => users.id),    // null for an email import (no signed-in user)
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("sale_imports_status_idx").on(t.status, t.createdAt)]);
