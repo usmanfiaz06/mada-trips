@@ -20,6 +20,7 @@ import { Attachments, Timeline } from "@/components/record";
 import { issueBooking, paySupplier, requestVoid, resubmitBooking, returnBooking, reviewFlightSettlement, supplierRefundReceived } from "../actions";
 import { CorrectSaleForm } from "./correct-sale";
 import { PayForm } from "./pay-form";
+import { PaymentEdit } from "./payment-edit";
 import { RefundForm } from "./refund-form";
 import { ApprovalToggle } from "@/components/approval-toggle";
 import { refundForBooking } from "@/lib/refunds";
@@ -50,6 +51,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
   const partnerList = can(u, "finance.reconcile") ? await db.select({ id: schema.partners.id, name: schema.partners.name }).from(schema.partners).orderBy(schema.partners.sort) : [];
   const portalList = can(u, "finance.reconcile") ? (await portalBalances()).filter((p) => p.active) : [];
   const staff = await db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(eq(schema.users.active, true)).orderBy(schema.users.name);
+  const clientOpts = can(u, "sales.edit") ? await db.select({ id: schema.clients.id, name: schema.clients.name }).from(schema.clients).orderBy(schema.clients.name).limit(1000) : [];
   const who = (uid: string | null) => people.find((p) => p.id === uid)?.name ?? "—";
   const preparer = people.find((p) => p.id === b.preparedBy);
   if (!can(u, "sales.view_all") && preparer?.team !== u.team) notFound();
@@ -66,6 +68,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
   const today = riyadhDate();
   // A manager can correct an issued sale's figures/details until it's locked into a signed settlement.
   const canCorrect = b.status === "issued" && !b.recognizedCycleId && can(u, "sales.edit");
+  const canEditPay = !closed && can(u, "finance.reconcile");
   const issuable = b.status === "pending_issue" && (await issueCheck(db, u, b));
   const credit = approvals.find((a) => a.kind === "credit");
   const refund = approvals.find((a) => a.kind === "refund" && a.status === "pending");
@@ -139,7 +142,9 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                 <CorrectSaleForm id={b.id} serviceType={b.serviceType}
                   netCost={amountInput(b.netCost)} sellPrice={amountInput(b.sellPrice)}
                   supplier={b.supplier ?? ""} pnr={b.pnr ?? ""} ticketNumbers={b.ticketNumbers ?? ""}
-                  travellers={travellers} marginLimitLabel={sar(settings.saleEditMarginLimit)} isDirector={u.isDirector} />
+                  travellers={travellers} marginLimitLabel={sar(settings.saleEditMarginLimit)} isDirector={u.isDirector}
+                  clientId={b.clientId} description={b.description ?? ""} travelDate={b.travelDate ?? ""} businessDate={b.businessDate} soldBy={b.soldBy ?? b.preparedBy}
+                  clients={clientOpts} sellers={staff} />
               </div>
             )}
           </Card>
@@ -199,7 +204,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
             <div className="p-6 pb-3"><CardHead className="mb-0" title={t("Payments")} hint={owed > 0 && !closed ? t("{v} SAR still owed", { v: sar(owed) }) : t("Fully paid")} /></div>
             {payments.length > 0 && (
               <Table>
-                <thead><tr><Th>{t("Date")}</Th><Th>{t("Method")}</Th><Th>{t("Account")}</Th><Th>{t("Recorded by")}</Th><Th>{t("Bank")}</Th><Th align="end">{t("Amount")}</Th></tr></thead>
+                <thead><tr><Th>{t("Date")}</Th><Th>{t("Method")}</Th><Th>{t("Account")}</Th><Th>{t("Recorded by")}</Th><Th>{t("Bank")}</Th><Th align="end">{t("Amount")}</Th>{canEditPay && <Th> </Th>}</tr></thead>
                 <tbody>
                   {payments.map(({ p, name }) => (
                     <tr key={p.id}>
@@ -207,6 +212,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                       <Td>{accName[p.account] ?? p.account}</Td><Td>{name}</Td>
                       <Td>{p.clearedOn ? <Badge tone="ok" dot>{t("Cleared")} {fmtDate(p.clearedOn, L)}</Badge> : <Badge tone="neutral" dot>{t("Not cleared yet")}</Badge>}</Td>
                       <Td align="end"><Money v={p.amount} /></Td>
+                      {canEditPay && <Td align="end"><PaymentEdit payment={{ id: p.id, amount: amountInput(p.amount), method: p.method, account: p.account, reference: p.reference, clearedOn: p.clearedOn }} bookingId={b.id} accounts={accOpts} methods={Object.entries(METHOD).map(([k, v]) => ({ k, label: v }))} today={today} /></Td>}
                     </tr>
                   ))}
                 </tbody>
