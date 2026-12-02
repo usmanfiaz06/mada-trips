@@ -15,6 +15,12 @@ export type SaleEditPatch = {
   pnr?: string | null;
   ticketNumbers?: string | null;
   travellers?: Traveller[];
+  clientId?: string;
+  serviceType?: string;
+  description?: string | null;
+  travelDate?: string | null;
+  businessDate?: string;
+  soldBy?: string;
 };
 
 /** How much a patch moves the margin (sell − cost) versus the current booking — drives the approval route. */
@@ -91,6 +97,22 @@ export async function applySaleEdit(tx: Tx, b: Booking, patch: SaleEditPatch, ac
     set.passengers = patch.travellers.map((x) => x.name).filter(Boolean).join(", ").slice(0, 1000);
     set.paxCount = patch.travellers.length;
     changes.travellers = { from: b.passengers, to: set.passengers };
+  }
+  if (patch.serviceType !== undefined && patch.serviceType !== b.serviceType) { set.serviceType = patch.serviceType; changes.serviceType = { from: b.serviceType, to: patch.serviceType }; }
+  if (patch.description !== undefined && patch.description !== b.description) { set.description = patch.description; changes.description = { from: b.description, to: patch.description }; }
+  if (patch.travelDate !== undefined && patch.travelDate !== b.travelDate) { set.travelDate = patch.travelDate; changes.travelDate = { from: b.travelDate, to: patch.travelDate }; }
+  if (patch.businessDate !== undefined && patch.businessDate !== b.businessDate) { set.businessDate = patch.businessDate; changes.businessDate = { from: b.businessDate, to: patch.businessDate }; }
+  if (patch.soldBy !== undefined && patch.soldBy !== b.soldBy) { set.soldBy = patch.soldBy; changes.soldBy = { from: b.soldBy, to: patch.soldBy }; note.push("sold-by changed"); }
+  // Moving the sale to a different client also moves which channel (retail/corporate) it reports under.
+  if (patch.clientId !== undefined && patch.clientId !== b.clientId) {
+    const [nc] = await tx.select({ id: schema.clients.id, type: schema.clients.type, name: schema.clients.name }).from(schema.clients).where(eq(schema.clients.id, patch.clientId));
+    if (!nc) throw new Error("Choose a valid client");
+    set.clientId = nc.id;
+    set.channel = nc.type === "retail" ? "retail" : "corporate";
+    changes.clientId = { from: b.clientId, to: nc.id };
+    note.push(`client → ${nc.name}`);
+    // Any cleared client payments follow the sale to the new client, so receivables and statements stay right.
+    await tx.update(schema.payments).set({ clientId: nc.id }).where(eq(schema.payments.bookingId, b.id));
   }
   if (Object.keys(changes).length === 0) return false;
   await tx.update(schema.bookings).set(set).where(eq(schema.bookings.id, b.id));

@@ -12,12 +12,16 @@ type Props = {
   travellers: Traveller[];
   marginLimitLabel: string;
   isDirector: boolean;
+  clientId: string; description: string; travelDate: string; businessDate: string; soldBy: string;
+  clients: { id: string; name: string }[]; sellers: { id: string; name: string }[];
 };
+
+const SERVICES = ["flight", "hotel", "visa", "package", "transport", "event", "other"];
 
 const toH = (v: string) => { const n = Number(String(v).replace(/,/g, "")); return Number.isFinite(n) ? Math.round(n * 100) : 0; };
 const show = (h: number) => (h / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function CorrectSaleForm({ id, serviceType, netCost, sellPrice, supplier, pnr, ticketNumbers, travellers, marginLimitLabel, isDirector }: Props) {
+export function CorrectSaleForm({ id, serviceType, netCost, sellPrice, supplier, pnr, ticketNumbers, travellers, marginLimitLabel, isDirector, clientId, description, travelDate, businessDate, soldBy, clients, sellers }: Props) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [cost, setCost] = useState(netCost);
@@ -54,6 +58,24 @@ export function CorrectSaleForm({ id, serviceType, netCost, sellPrice, supplier,
         <label className="sm:col-span-2"><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Ticket no.")}</span>
           <input name="ticketNumbers" defaultValue={ticketNumbers} className="field num" dir="ltr" /></label>
       </div>
+
+      <details className="rounded-2xl bg-surface-2 p-3.5">
+        <summary className="cursor-pointer text-[12.5px] text-ink-2 hover:text-ink">{t("More details — client, service, dates, who sold it")}</summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Client")}</span>
+            <select name="clientId" defaultValue={clientId} className="field h-10">{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Service")}</span>
+            <select name="serviceType" defaultValue={serviceType} className="field h-10">{SERVICES.map((s) => <option key={s} value={s}>{t(s[0].toUpperCase() + s.slice(1))}</option>)}</select></label>
+          <label className="sm:col-span-2"><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Description / route")}</span>
+            <input name="description" defaultValue={description} className="field" /></label>
+          <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Travel date")}</span>
+            <input type="date" name="travelDate" defaultValue={travelDate} className="field h-10" dir="ltr" /></label>
+          <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Business day")}</span>
+            <input type="date" name="businessDate" defaultValue={businessDate} className="field h-10" dir="ltr" /></label>
+          <label className="sm:col-span-2"><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Sold by")}</span>
+            <select name="soldBy" defaultValue={soldBy} className="field h-10">{sellers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        </div>
+      </details>
 
       <div className="rounded-2xl bg-surface-2 p-3.5 text-[12.5px] text-ink-3">
         {t("New margin")}: <span className="num text-ink" dir="ltr">{show(newMargin)}</span>

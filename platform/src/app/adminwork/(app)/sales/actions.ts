@@ -1,7 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "@/db";
 import { requireUser, can } from "@/lib/auth";
@@ -390,6 +390,51 @@ export async function recordPayment(_: ActionState, fd: FormData): Promise<Actio
   return null;
 }
 
+/** Correct a recorded payment — amount, method, bank account, and whether it has cleared. Finance-only (it moves cash). */
+export async function editPayment(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  if (!can(u, "finance.reconcile")) return { error: "Only finance can edit a payment" };
+  const paymentId = str(fd, "paymentId"), bookingId = str(fd, "bookingId");
+  if (!isUuid(paymentId)) return { error: "Payment not found" };
+  const remove = str(fd, "remove") === "1";
+  const method = str(fd, "method");
+  try {
+    await db.transaction(async (tx) => {
+      const [pay] = await tx.select().from(schema.payments).where(eq(schema.payments.id, paymentId)).for("update");
+      if (!pay || !pay.bookingId) throw new Error("Payment not found");
+      const [b] = await tx.select().from(schema.bookings).where(eq(schema.bookings.id, pay.bookingId)).for("update");
+      if (!b) throw new Error("Sale not found");
+      if (["void", "refunded"].includes(b.status)) throw new Error("This sale is closed");
+      const acctNames = await accountNames();
+      if (remove) {
+        await tx.delete(schema.payments).where(eq(schema.payments.id, paymentId));
+        await audit(tx, { actorId: u.id, action: "payment.removed", entityType: "booking", entityId: b.id, entityRef: b.ref, summary: `Removed a ${sar(pay.amount)} ${pay.method} payment from ${b.ref}` });
+        return;
+      }
+      if (!["cash", "mada", "card", "transfer"].includes(method)) throw new Error("Choose how they paid");
+      const amount = toHalalas(str(fd, "amount"));
+      if (amount <= 0) throw new Error("Enter the amount");
+      // The sale can't show more collected than its selling price.
+      const others = (await tx.select({ total: sql<number>`coalesce(sum(${schema.payments.amount}),0)::bigint`.mapWith(Number) }).from(schema.payments).where(and(eq(schema.payments.bookingId, b.id), ne(schema.payments.id, paymentId))))[0].total;
+      if (others + amount > b.sellPrice) throw new Error(`That would collect more than the SAR ${sar(b.sellPrice)} selling price`);
+      const isCash = method === "cash";
+      const acct = isCash ? "cash" : ((await isValidAccount(str(fd, "account"))) ? str(fd, "account") : pay.account);
+      const clearedOn = isCash ? pay.clearedOn ?? b.businessDate : (str(fd, "cleared") === "on" ? (isIsoDate(str(fd, "clearedOn")) ? str(fd, "clearedOn") : riyadhDate()) : null);
+      let cashHolder = pay.cashHolder;
+      if (isCash && !cashHolder) cashHolder = u.id;
+      if (!isCash) cashHolder = null;
+      await tx.update(schema.payments).set({ amount, method, account: acct, reference: optStr(fd, "reference")?.slice(0, 60) ?? pay.reference, clearedOn, cashHolder }).where(eq(schema.payments.id, paymentId));
+      await audit(tx, { actorId: u.id, action: "payment.edited", entityType: "booking", entityId: b.id, entityRef: b.ref,
+        summary: `Corrected a payment on ${b.ref}: ${sar(amount)} by ${method}${isCash ? "" : ` into ${acctNames[acct] ?? acct}`}${clearedOn ? ` · cleared ${clearedOn}` : " · not cleared"}`,
+        changes: { amount: { from: pay.amount, to: amount }, method: { from: pay.method, to: method }, account: { from: pay.account, to: acct }, clearedOn: { from: pay.clearedOn, to: clearedOn } } });
+    });
+    await flash(remove ? "Payment removed" : "Payment corrected");
+  } catch (e) { return toState(e); }
+  revalidatePath("/adminwork", "layout");
+  if (isUuid(bookingId)) redirect(`/adminwork/sales/${bookingId}`);
+  return null;
+}
+
 /**
  * Ask a director to void (delete) a sale. The record is kept but, once one director approves, the sale
  * leaves the books: it drops out of receivables, payables and the IATA balance, and any money received
@@ -591,6 +636,16 @@ export async function correctSale(_: ActionState, fd: FormData): Promise<ActionS
     if (fd.has("supplier")) patch.supplier = optStr(fd, "supplier")?.slice(0, 100) ?? null;
     if (fd.has("pnr")) patch.pnr = optStr(fd, "pnr")?.slice(0, 20).toUpperCase() ?? null;
     if (fd.has("ticketNumbers")) patch.ticketNumbers = optStr(fd, "ticketNumbers")?.slice(0, 1000) ?? null;
+    // Broader corrections: who it's for, what it is, the dates, and who's credited with it.
+    if (optStr(fd, "clientId") && isUuid(str(fd, "clientId"))) patch.clientId = str(fd, "clientId");
+    if (optStr(fd, "serviceType") && ["flight", "hotel", "visa", "package", "transport", "event", "other"].includes(str(fd, "serviceType"))) patch.serviceType = str(fd, "serviceType");
+    if (fd.has("description")) patch.description = optStr(fd, "description")?.slice(0, 1000) ?? null;
+    if (fd.has("travelDate")) patch.travelDate = isIsoDate(str(fd, "travelDate")) ? str(fd, "travelDate") : null;
+    if (optStr(fd, "businessDate") && isIsoDate(str(fd, "businessDate"))) patch.businessDate = str(fd, "businessDate");
+    if (optStr(fd, "soldBy") && isUuid(str(fd, "soldBy"))) {
+      const [seller] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.id, str(fd, "soldBy")), eq(schema.users.active, true)));
+      if (seller) patch.soldBy = seller.id;
+    }
     const reason = optStr(fd, "reason")?.slice(0, 1000) ?? "";
 
     let outcome = "";
@@ -601,7 +656,7 @@ export async function correctSale(_: ActionState, fd: FormData): Promise<ActionS
       if (optStr(fd, "travellers")) {
         let raw: unknown = null;
         try { raw = JSON.parse(str(fd, "travellers")); } catch { throw new Error("Something went wrong with the traveller details. Reload and try again"); }
-        const r = cleanTravellers(b.serviceType, raw, riyadhDate());
+        const r = cleanTravellers(patch.serviceType ?? b.serviceType, raw, riyadhDate());
         if (!r.ok) throw new Error(r.error);
         patch.travellers = r.travellers;
       }
