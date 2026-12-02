@@ -17,7 +17,7 @@ const money = (h: number) => (h / 100).toLocaleString("en-US", { minimumFraction
 type Opt = { value: string; label: string };
 export type ConfirmProps = {
   id: string;
-  defaults: { clientId: string; serviceType: string; description: string; travelDate: string; supplier: string; pnr: string; ticketNumbers: string; sellPrice: string; netCost: string; soldBy: string };
+  defaults: { clientId: string; serviceType: string; description: string; travelDate: string; supplier: string; pnr: string; ticketNumbers: string; sellPrice: string; netCost: string; soldBy: string; supplierPay: "unpaid" | "bank" | "portal"; supplierPortalId: string };
   clients: Opt[]; sellers: Opt[]; accounts: Opt[]; portals: { id: string; name: string; headroom: number }[];
 };
 
@@ -27,7 +27,7 @@ export function ConfirmForm({ id, defaults, clients, sellers, accounts, portals 
   const [cost, setCost] = useState(defaults.netCost);
   const [paid, setPaid] = useState("");
   const [method, setMethod] = useState("transfer");
-  const [supplierPay, setSupplierPay] = useState<"unpaid" | "bank" | "portal">("unpaid");
+  const [supplierPay, setSupplierPay] = useState<"unpaid" | "bank" | "portal">(defaults.supplierPay);
 
   const margin = useMemo(() => toH(sell) - toH(cost), [sell, cost]);
   const paidH = toH(paid), sellH = toH(sell);
@@ -119,7 +119,7 @@ export function ConfirmForm({ id, defaults, clients, sellers, accounts, portals 
         )}
         {supplierPay === "portal" && (
           <Field label={t("Which portal")} className="mt-3">
-            <Select name="supplierPortalId" placeholder={t("Choose portal")}
+            <Select name="supplierPortalId" placeholder={t("Choose portal")} defaultValue={defaults.supplierPortalId}
               options={portals.map((p) => ({ value: p.id, label: `${p.name} · SAR ${money(p.headroom)} ${t("left")}` }))} />
           </Field>
         )}

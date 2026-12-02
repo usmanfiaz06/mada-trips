@@ -51,6 +51,8 @@ export default async function ConfirmImport({ params }: { params: Promise<{ id: 
   const legs = (itinerary?.items ?? []).filter((x): x is Flight => (x as { kind?: string }).kind === "flight");
   const travellers = (imp.travellers as { name: string }[] | null) ?? [];
   const sourceFile = (imp.details as { sourceFile?: string } | null)?.sourceFile ?? null;
+  // If the supplier we read is one of our B2B portals, default the supplier cost to be drawn on that portal.
+  const supplierPortal = imp.supplier ? portals.find((p) => p.name.toLowerCase().includes(imp.supplier!.toLowerCase()) || imp.supplier!.toLowerCase().includes(p.name.toLowerCase())) : undefined;
   // The agent this booking is credited to (matched from the sender). Fall back to the person confirming.
   const agent = imp.createdBy ? sellerRows.find((r) => r.id === imp.createdBy) : null;
   const senderLabel = imp.fromName && imp.fromEmail ? `${imp.fromName} · ${imp.fromEmail}` : (imp.fromName || imp.fromEmail || "—");
@@ -76,6 +78,8 @@ export default async function ConfirmImport({ params }: { params: Promise<{ id: 
               sellPrice: imp.sellPrice != null ? amountInput(Number(imp.sellPrice)) : "",
               netCost: imp.netCost != null ? amountInput(Number(imp.netCost)) : "",
               soldBy: defaultSoldBy,
+              supplierPay: supplierPortal ? "portal" : "unpaid",
+              supplierPortalId: supplierPortal?.id ?? "",
             }} />
         </Card>
 

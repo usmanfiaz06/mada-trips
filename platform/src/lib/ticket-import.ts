@@ -242,3 +242,61 @@ export async function parseBusTicket(bytes: Uint8Array): Promise<{ ok: true; dat
     return { ok: false, error: e instanceof Error ? e.message : "Could not read this PDF" };
   }
 }
+
+/* ───────────────── Loose, format-agnostic extraction ─────────────────
+ * When parseAirlineTicket can't fully read a PDF (an unfamiliar layout, a supplier voucher), or when all we
+ * have is pasted/forwarded text, we still sniff out whatever is recognisable: PNR, ticket numbers, the route
+ * (validated against real IATA codes), the carrier and a travel date. Reused by the Import inbox. */
+const AIRSET = new Set(AIRPORTS.map((a) => a.code));
+const MON3: Record<string, string> = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
+
+export type LooseItinerary = { bookingRef: string; ticketNumbers: string; route: string; airline: string; travelDate: string | null };
+
+export function sniffItinerary(text: string): LooseItinerary {
+  const t = text || "";
+  const up = t.toUpperCase();
+
+  // PNR / booking reference — labelled first, else a lone 6-char token that mixes letters and digits.
+  let bookingRef = "";
+  // Require a real separator (": " or whitespace) before the value, so "REFERENCE" doesn't yield "ERENCE".
+  const pm = t.match(/\b(?:PNR|booking\s*(?:ref(?:erence)?|code)|reservation(?:\s*code)?|record\s*locator|airline\s*ref(?:erence)?|file\s*key|gds\s*ref)(?:\s*[:#.]\s*|\s+)([A-Z0-9]{5,7})\b/i);
+  if (pm && /[A-Z]/i.test(pm[1]) && /\d/.test(pm[1])) bookingRef = pm[1].toUpperCase();
+  else { const lone = up.match(/\b(?=[A-Z0-9]{6}\b)(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{6}\b/); if (lone) bookingRef = lone[0]; }
+
+  // e-ticket numbers: 13 digits (3-digit airline prefix + 10), or a labelled ticket number.
+  const tks = new Set<string>();
+  for (const m of t.matchAll(/\b(\d{3})[- ]?(\d{10})\b/g)) tks.add(`${m[1]}-${m[2]}`);
+  if (!tks.size) { const lm = t.match(/\bticket\s*(?:no|number|#)s?\s*[:#.]?\s*([\d][\d \-]{9,16})/i); if (lm) tks.add(lm[1].trim()); }
+  const ticketNumbers = [...tks].join(", ");
+
+  // Route: prefer explicit "AAA-BBB / AAA → BBB / AAA to BBB" pairs, else any run of valid IATA codes in order.
+  const seq: string[] = [];
+  const pairRe = /\b([A-Z]{3})\s*(?:-|–|—|→|>|\/|\bto\b)\s*([A-Z]{3})\b/gi;
+  let pr: RegExpExecArray | null;
+  while ((pr = pairRe.exec(up))) { const a = pr[1], b = pr[2]; if (AIRSET.has(a) && AIRSET.has(b)) { if (seq[seq.length - 1] !== a) seq.push(a); seq.push(b); } }
+  if (!seq.length) for (const m of up.matchAll(/\b[A-Z]{3}\b/g)) { const c = m[0]; if (AIRSET.has(c) && seq[seq.length - 1] !== c) seq.push(c); }
+  const route = [...seq].slice(0, 6).join(" → ");
+
+  // Carrier: first known airline name that appears.
+  let airline = "";
+  const low = t.toLowerCase();
+  for (const a of [...AIRLINES].sort((x, y) => y.name.length - x.name.length)) { if (a.name.length > 3 && low.includes(a.name.toLowerCase())) { airline = a.name; break; } }
+
+  // Travel date: prefer "12 Dec 2026" style, skipping one that's clearly the issue/booking date, then fall
+  // back to ISO or day-first numeric. (A travel date near "ISSUED"/"booked" is the issue date, not travel.)
+  let travelDate: string | null = null;
+  const named = [...t.matchAll(/\b(\d{1,2})\s+([A-Za-z]{3,})\.?\s+(\d{4})\b/g)].filter((m) => MON3[m[2].slice(0, 3).toLowerCase()]);
+  const pickNamed = named.find((m) => !/issue|issued|booked|date of issue|invoice/i.test(t.slice(Math.max(0, (m.index ?? 0) - 20), m.index ?? 0))) ?? named[0];
+  const d2 = t.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  const d3 = t.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
+  if (pickNamed) travelDate = `${pickNamed[3]}-${MON3[pickNamed[2].slice(0, 3).toLowerCase()]}-${pickNamed[1].padStart(2, "0")}`;
+  else if (d2) travelDate = `${d2[1]}-${d2[2]}-${d2[3]}`;
+  else if (d3) travelDate = `${d3[3]}-${d3[2].padStart(2, "0")}-${d3[1].padStart(2, "0")}`;
+
+  return { bookingRef, ticketNumbers, route, airline, travelDate };
+}
+
+/** Full text of a PDF, for a loose sniff when the structured parse didn't recognise the layout. */
+export async function pdfTextOf(bytes: Uint8Array): Promise<string> {
+  try { return (await pdfLines(bytes)).join("\n"); } catch { return ""; }
+}

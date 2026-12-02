@@ -5,23 +5,52 @@ import { audit } from "./audit";
 import { nextRef } from "./refs";
 import { sar } from "./money";
 import { riyadhDate } from "./dates";
-import { parseAirlineTicket, type ParsedItinerary } from "./ticket-import";
+import { parseAirlineTicket, sniffItinerary, pdfTextOf, type ParsedItinerary, type LooseItinerary } from "./ticket-import";
 import { recordSupplierPayment } from "./suppliers";
 
 const toH = (s: string) => Math.round(Number(s.replace(/,/g, "")) * 100);
+// pdf.js transfers (detaches) the ArrayBuffer it parses, so give each parse its own copy of the bytes.
+const copyBytes = (b: Uint8Array) => Uint8Array.from(b);
+
+// B2B portals / consolidators we recognise by name so "from akbar travel" maps to the right supplier.
+const KNOWN_SUPPLIERS = ["Akbar Travel", "Akbar Travels", "TBO", "iTrip", "Amadeus", "Sabre", "Galileo", "Travelport", "Riya"];
+// A money amount, tolerant of a currency word before or after: "SAR 1,070", "1070 SAR", "1070.50".
+const AMT = "(?:SAR|SR|ر\\.?\\s?س|ريال|﷼)?\\s*([\\d][\\d,]*(?:\\.\\d+)?)\\s*(?:SAR|SR|ريال|﷼)?";
 
 /**
- * Read the agent's shorthand out of a forwarded email / note. Case-insensitive. Examples it understands:
- *   "COST 2000 SELL 2500 CLIENT KEO"  ·  "buy: 1850.50  sell = 2100  for Al Noor"  ·  "C2000 S2500 KEO"
+ * Read prices, supplier and client out of a forwarded email / note — in plain language, not just a rigid code.
+ * Understands e.g. "from Akbar Travel purchased at SAR 1070 for KEO sold at 1123", "buy 1850 sell 2100 for Al
+ * Noor", "COST 2000 SELL 2500 CLIENT KEO", and the compact "C2000 S2500".
  */
-export function parseImportCode(text: string): { cost: number | null; sell: number | null; clientHint: string | null } {
-  const num = "([\\d,]+(?:\\.\\d+)?)";
-  const grab = (re: RegExp) => { const m = text.match(re); return m ? toH(m[1]) : null; };
-  const cost = grab(new RegExp(`(?:cost|buy|purchase|net|nett)\\s*[:=]?\\s*${num}`, "i")) ?? grab(new RegExp(`\\bC\\s?(\\d[\\d,]*(?:\\.\\d+)?)`, "i"));
-  const sell = grab(new RegExp(`(?:sell|sale|selling|price|sp)\\s*[:=]?\\s*${num}`, "i")) ?? grab(new RegExp(`\\bS\\s?(\\d[\\d,]*(?:\\.\\d+)?)`, "i"));
-  const cm = text.match(/\b(?:client|customer|cust|for|cl)\b[:=\s]+([A-Za-z0-9][A-Za-z0-9 &._'-]{1,40})/i);
+export function parseImportCode(text: string): { cost: number | null; sell: number | null; supplier: string | null; clientHint: string | null } {
+  const t = (text || "").replace(/ /g, " ");
+  const grab = (res: RegExp[]) => { for (const re of res) { const m = t.match(re); if (m) { const h = toH(m[1]); if (Number.isFinite(h)) return h; } } return null; };
+  const sell = grab([
+    new RegExp(`\\bsold\\s+(?:at|for)\\s+${AMT}`, "i"),
+    new RegExp(`\\bsell(?:ing)?\\s+(?:at|for|price)?\\s*[:=]?\\s*${AMT}`, "i"),
+    new RegExp(`\\bsale\\s*(?:price)?\\s*[:=]?\\s*${AMT}`, "i"),
+    new RegExp(`\\b(?:selling|customer|client)\\s*price\\s*[:=]?\\s*${AMT}`, "i"),
+    new RegExp(`\\bSP\\b\\s*[:=]?\\s*${AMT}`, "i"),
+    new RegExp(`\\bprice\\s*[:=]?\\s*${AMT}`, "i"),
+    /\bS(\d[\d,]*(?:\.\d+)?)\b/,
+  ]);
+  const cost = grab([
+    new RegExp(`\\b(?:purchas(?:e|ed)|bought)\\s+(?:at|for)\\s+${AMT}`, "i"),
+    new RegExp(`\\bbuy\\s+(?:at|for)?\\s*[:=]?\\s*${AMT}`, "i"),
+    new RegExp(`\\b(?:net(?:t)?|cost|purchase)\\s*(?:cost|price)?\\s*[:=]?\\s*${AMT}`, "i"),
+    new RegExp(`\\bfrom\\s+[A-Za-z][A-Za-z.&'-]*(?:\\s+[A-Za-z][A-Za-z.&'-]*){0,2}\\s+at\\s+${AMT}`, "i"),
+    /\bC(\d[\d,]*(?:\.\d+)?)\b/,
+  ]);
+  // Supplier: "from <name>" or "supplier: <name>", stopping before a price word / number, then normalised.
+  let supplier: string | null = null;
+  const stop = `(?=\\s+(?:at|for|purchas|bought|buy|sold|sell|selling|net|cost|price|@)\\b|\\s*[,;.\\-]|\\s*\\d|$)`;
+  const fm = t.match(new RegExp(`\\b(?:from|supplier|via|thru|through)\\s*[:=]?\\s*([A-Za-z][A-Za-z .&'-]{1,30}?)${stop}`, "i"));
+  if (fm) supplier = fm[1].trim().replace(/\s+/g, " ");
+  if (supplier) { const k = KNOWN_SUPPLIERS.find((s) => supplier!.toLowerCase().includes(s.toLowerCase()) || s.toLowerCase().includes(supplier!.toLowerCase())); if (k) supplier = k === "Akbar Travels" ? "Akbar Travel" : k; }
+  // Client: "for <name>" / "client <name>", but only up to the next keyword / number (not the whole sentence).
+  const cm = t.match(new RegExp(`\\b(?:client|customer|cust|for)\\b\\s*[:=]?\\s*([A-Za-z0-9][A-Za-z0-9 &._'-]*?)${stop}`, "i"));
   const clientHint = cm ? cm[1].trim().replace(/\s+/g, " ") : null;
-  return { cost: Number.isFinite(cost as number) ? cost : null, sell: Number.isFinite(sell as number) ? sell : null, clientHint };
+  return { cost, sell, supplier, clientHint };
 }
 
 /** Best-effort match of a client-hint to an existing client (name contains the hint). */
@@ -47,20 +76,20 @@ export type ImportAttachment = { name: string; bytes: Uint8Array };
  * the filename: we try to PARSE each PDF and keep the one that actually reads as an itinerary (a PNR and
  * flight legs win). The filename only breaks ties. Non-PDFs are ignored by the caller before we get here.
  */
-async function pickTicket(cands: ImportAttachment[]): Promise<{ parsed: ParsedItinerary | null; file: string | null; considered: string[] }> {
+async function pickTicket(cands: ImportAttachment[]): Promise<{ parsed: ParsedItinerary | null; file: string | null; bytes: Uint8Array | null; considered: string[] }> {
   const considered = cands.map((c) => c.name).filter(Boolean);
-  let best: { parsed: ParsedItinerary | null; file: string | null; score: number } = { parsed: null, file: null, score: -Infinity };
+  let best: { parsed: ParsedItinerary | null; file: string | null; bytes: Uint8Array | null; score: number } = { parsed: null, file: null, bytes: null, score: -Infinity };
   for (const c of cands) {
     const hintUp = /ticket|itinerary|e-?tkt|etkt|coupon|boarding|pnr/i.test(c.name) ? 2 : 0;
     const hintDown = /invoice|receipt|credit|debit|statement|quotation|payment/i.test(c.name) ? 4 : 0;
     let parsed: ParsedItinerary | null = null;
-    try { const r = await parseAirlineTicket(c.bytes); if (r.ok) parsed = r.data; } catch { /* unreadable → score as a non-ticket */ }
+    try { const r = await parseAirlineTicket(copyBytes(c.bytes)); if (r.ok) parsed = r.data; } catch { /* unreadable → score as a non-ticket */ }
     const legs = parsed ? parsed.items.filter((x) => (x as { kind: string }).kind === "flight").length : 0;
     const content = parsed ? (parsed.bookingRef ? 3 : 0) + legs * 3 + (parsed.ticketNumbers ? 2 : 0) + (parsed.passengers.length ? 1 : 0) : 0;
     const score = content + hintUp - hintDown;
-    if (score > best.score) best = { parsed: content > 0 ? parsed : null, file: c.name || null, score };
+    if (score > best.score) best = { parsed: content > 0 ? parsed : null, file: c.name || null, bytes: c.bytes, score };
   }
-  return { parsed: best.parsed, file: best.file, considered };
+  return { parsed: best.parsed, file: best.file, bytes: best.bytes, considered };
 }
 
 /** Attribute an inbound email to the agent who sent it: exact email match first, then exact display name. */
@@ -86,7 +115,19 @@ export async function createImport(tx: Tx, input: {
   if (input.bytes && input.bytes.length) cands.push({ name: "upload.pdf", bytes: input.bytes });
   const picked = await pickTicket(cands);
   const parsed = picked.parsed;
-  const sum = parsed ? itinerarySummary(parsed) : { description: "", travelDate: null, supplier: null };
+  // Always sniff PNR/route/tickets/date loosely from the chosen PDF's raw text plus the note, and use it to
+  // BACKFILL whatever the structured parse missed (e.g. an e-ticket we read the PNR from but not the legs).
+  const pf = parsed ? itinerarySummary(parsed) : { description: "", travelDate: null as string | null, supplier: null as string | null };
+  let looseTxt = input.text ?? input.subject ?? "";
+  // pdf.js detaches the buffer it reads, so hand parse/sniff their own copies and keep the original intact.
+  if (picked.bytes) { const pt = await pdfTextOf(copyBytes(picked.bytes)); if (pt) looseTxt = `${pt}\n${looseTxt}`; }
+  const loose = sniffItinerary(looseTxt);
+  const description = pf.description || loose.route || "";
+  const travelDate = pf.travelDate || loose.travelDate || null;
+  const pnr = parsed?.bookingRef || loose.bookingRef || null;
+  const ticketNos = parsed?.ticketNumbers || loose.ticketNumbers || null;
+  // Supplier = who we bought from (a portal/consolidator named in the note) before the carrier we read off the ticket.
+  const supplier = code.supplier ?? pf.supplier ?? (loose.airline || null);
   const matchedClientId = await matchClient(tx, code.clientHint);
   // Who it's from → the agent, so the sale is credited to them even when their address isn't a user account.
   const agentId = input.createdBy ?? (input.source === "email" ? await matchUser(tx, input.fromEmail ?? null, input.fromName ?? null) : null);
@@ -98,17 +139,17 @@ export async function createImport(tx: Tx, input: {
     ref, source: input.source, status: "pending",
     fromEmail: input.fromEmail ?? null, fromName: input.fromName ?? null, subject: input.subject ?? null, rawText: input.text?.slice(0, 20000) ?? null,
     serviceType: "flight",
-    supplier: sum.supplier, pnr: parsed?.bookingRef || null, ticketNumbers: parsed?.ticketNumbers || null,
+    supplier, pnr, ticketNumbers: ticketNos,
     passengers: parsed ? parsed.passengers.map((p) => p.name).join(", ") : null,
     travellers: parsed ? parsed.passengers.map((p) => ({ name: p.name })) : [],
-    description: sum.description, travelDate: sum.travelDate,
+    description, travelDate,
     details,
     netCost: code.cost, sellPrice: code.sell, clientHint: code.clientHint, matchedClientId,
     createdBy: agentId,
   }).returning();
   const who = input.fromName || input.fromEmail;
   await audit(tx, { actorId: agentId, action: "import.received", entityType: "import", entityId: imp.id, entityRef: ref,
-    summary: `Booking import ${ref} from ${input.source}${who ? ` · ${who}` : ""}${sum.description ? ` · ${sum.description}` : ""}${code.sell ? ` · sell ${sar(code.sell)}` : ""}` });
+    summary: `Booking import ${ref} from ${input.source}${who ? ` · ${who}` : ""}${description ? ` · ${description}` : ""}${code.sell ? ` · sell ${sar(code.sell)}` : ""}` });
   return imp;
 }
 
