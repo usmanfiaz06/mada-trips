@@ -17,10 +17,13 @@ import { Badge, Card, CardHead, InkCard, KV, Money, Table, Td, Th, cx } from "@/
 import { ActionForm, SubmitButton } from "@/components/client";
 import { Journey, type JourneyStep } from "@/components/journey";
 import { Attachments, Timeline } from "@/components/record";
-import { issueBooking, paySupplier, requestRefund, requestVoid, resubmitBooking, returnBooking, reviewFlightSettlement } from "../actions";
+import { issueBooking, paySupplier, requestVoid, resubmitBooking, returnBooking, reviewFlightSettlement, supplierRefundReceived } from "../actions";
 import { CorrectSaleForm } from "./correct-sale";
 import { PayForm } from "./pay-form";
+import { RefundForm } from "./refund-form";
 import { ApprovalToggle } from "@/components/approval-toggle";
+import { refundForBooking } from "@/lib/refunds";
+import { addDays } from "@/lib/dates";
 import { getSettings } from "@/lib/settings";
 import { LinkedTasks } from "@/components/tasks";
 import { TicketInputs } from "@/components/tickets";
@@ -46,6 +49,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
   const [supplierPay] = await db.select({ sp: schema.supplierPayments, partner: schema.partners.name, portal: schema.portals.name }).from(schema.supplierPayments).leftJoin(schema.partners, eq(schema.partners.id, schema.supplierPayments.partnerId)).leftJoin(schema.portals, eq(schema.portals.id, schema.supplierPayments.portalId)).where(eq(schema.supplierPayments.bookingId, id)).orderBy(desc(schema.supplierPayments.createdAt)).limit(1);
   const partnerList = can(u, "finance.reconcile") ? await db.select({ id: schema.partners.id, name: schema.partners.name }).from(schema.partners).orderBy(schema.partners.sort) : [];
   const portalList = can(u, "finance.reconcile") ? (await portalBalances()).filter((p) => p.active) : [];
+  const staff = await db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(eq(schema.users.active, true)).orderBy(schema.users.name);
   const who = (uid: string | null) => people.find((p) => p.id === uid)?.name ?? "—";
   const preparer = people.find((p) => p.id === b.preparedBy);
   if (!can(u, "sales.view_all") && preparer?.team !== u.team) notFound();
@@ -59,21 +63,17 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
   const accName = await accountNames();
   const accOpts = await accountOptions();
   const settings = await getSettings();
+  const today = riyadhDate();
   // A manager can correct an issued sale's figures/details until it's locked into a signed settlement.
   const canCorrect = b.status === "issued" && !b.recognizedCycleId && can(u, "sales.edit");
   const issuable = b.status === "pending_issue" && (await issueCheck(db, u, b));
   const credit = approvals.find((a) => a.kind === "credit");
   const refund = approvals.find((a) => a.kind === "refund" && a.status === "pending");
   const voidReq = approvals.find((a) => a.kind === "void" && a.status === "pending");
-  // The applied refund (if any): how much actually went back to the customer, and the fees each side kept.
-  const refundDone = b.status === "refunded" ? approvals.find((a) => a.kind === "refund" && a.status === "approved") : undefined;
-  const refundFees = (refundDone?.payload as { supplierFee?: number; clientFee?: number } | null) ?? null;
-  const refundSummary = refundDone ? (() => {
-    const clientFee = Math.max(0, Math.round(refundFees?.clientFee ?? 0));
-    const supplierFee = Math.max(0, Math.round(refundFees?.supplierFee ?? 0));
-    return { received: cleared, clientFee, refundedToClient: Math.max(0, cleared - clientFee),
-      supplierPaid: b.netCost, supplierFee, returnedBySupplier: Math.max(0, b.netCost - supplierFee) };
-  })() : null;
+  // The tracked refund (if any): the money we sent the customer, and the supplier's side with its state.
+  const refundRec = (b.status === "refunded" || refund) ? await refundForBooking(db, id) : null;
+  const supplierPaidAmt = supplierPay?.sp.amount ?? b.netCost;
+  const refundPortalName = refundRec?.supplierPortalId ? (await db.select({ name: schema.portals.name }).from(schema.portals).where(eq(schema.portals.id, refundRec.supplierPortalId)))[0]?.name ?? null : null;
   const path = `/adminwork/sales/${id}`;
 
   const steps: JourneyStep[] = [
@@ -218,27 +218,60 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
             )}
           </Card>
 
-          {refundSummary && (
-            <Card>
-              <CardHead title={t("Refund")} hint={t("This sale was refunded — it's off the books. Here's what moved.")}
-                action={<Badge tone="neutral">{t("Refunded")}</Badge>} />
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="rounded-2xl bg-surface-2 p-4 ring-1 ring-line">
-                  <div className="text-[12px] font-medium uppercase tracking-wide text-ink-3">{t("Customer")}</div>
-                  <div className="mt-2 flex items-baseline justify-between"><span className="text-[13px] text-ink-2">{t("Received from client")}</span><span className="num text-[14px]" dir="ltr">{sar(refundSummary.received)}</span></div>
-                  {refundSummary.clientFee > 0 && <div className="mt-1.5 flex items-baseline justify-between"><span className="text-[13px] text-ink-3">{t("Cancellation fee we kept")}</span><span className="num text-[13px] text-ink-3" dir="ltr">− {sar(refundSummary.clientFee)}</span></div>}
-                  <div className="mt-2 flex items-baseline justify-between border-t border-line pt-2"><span className="text-[13px] font-medium">{t("Refunded to customer")}</span><span className="num text-[16px] font-medium text-bad" dir="ltr">{sar(refundSummary.refundedToClient)}</span></div>
+          {refundRec && b.status === "refunded" && (() => {
+            const CM: Record<string, string> = { transfer: "bank transfer", card: "card reversal", cash: "cash", credit_note: "credit note" };
+            const due = refundRec.supplierStatus === "due";
+            const overdue = due && !!refundRec.supplierDueDate && refundRec.supplierDueDate < today;
+            return (
+              <Card>
+                <CardHead title={t("Refund")} hint={`${refundRec.ref} · ${refundRec.reason ?? ""}`}
+                  action={<Badge tone="neutral">{t("Refunded")}</Badge>} />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {/* Customer */}
+                  <div className="rounded-2xl bg-surface-2 p-4 ring-1 ring-line">
+                    <div className="text-[12px] font-medium uppercase tracking-wide text-ink-3">{t("To the customer")}</div>
+                    <div className="mt-2 flex items-baseline justify-between"><span className="text-[13px] font-medium">{t("Refunded")}</span><span className="num text-[16px] font-medium text-bad" dir="ltr">{sar(refundRec.customerAmount)}</span></div>
+                    <div className="mt-1 text-[12px] text-ink-3">{t("by {m} · {d}", { m: t(CM[refundRec.customerMethod] ?? refundRec.customerMethod), d: fmtDate(refundRec.customerDate, L) })}</div>
+                    {refundRec.clientFee > 0 && <div className="mt-1.5 text-[12px] text-ink-3">{t("We kept {v} as a fee", { v: sar(refundRec.clientFee) })}</div>}
+                  </div>
+                  {/* Supplier */}
+                  <div className={cx("rounded-2xl p-4 ring-1", overdue ? "bg-bad-soft ring-bad/30" : due ? "bg-gold/10 ring-gold/30" : "bg-surface-2 ring-line")}>
+                    <div className="flex items-center justify-between">
+                      <div className="text-[12px] font-medium uppercase tracking-wide text-ink-3">{t("From the supplier")}</div>
+                      <Badge tone={refundRec.supplierStatus === "received" ? "ok" : refundRec.supplierStatus === "waived" ? "neutral" : overdue ? "bad" : "warn"}>
+                        {refundRec.supplierStatus === "received" ? t("Received") : refundRec.supplierStatus === "waived" ? t("Waived") : overdue ? t("Overdue") : t("Due")}
+                      </Badge>
+                    </div>
+                    {refundRec.supplierStatus === "waived" ? (
+                      <div className="mt-2 text-[13px] text-ink-2">{t("Supplier kept the full {v}.", { v: sar(refundRec.supplierFee) })}</div>
+                    ) : (<>
+                      <div className="mt-2 flex items-baseline justify-between"><span className="text-[13px] font-medium">{refundRec.supplierStatus === "received" ? t("Returned") : t("Expected back")}</span><span className="num text-[16px] font-medium text-ok" dir="ltr">{sar(refundRec.supplierAmount)}</span></div>
+                      <div className="mt-1 text-[12px] text-ink-3">
+                        {refundRec.supplierMethod === "credit" ? t("credit-line reversal{p}", { p: refundPortalName ? ` · ${refundPortalName}` : "" }) : t("to the bank")}
+                        {refundRec.supplierStatus === "received" && refundRec.supplierReceivedDate ? ` · ${fmtDate(refundRec.supplierReceivedDate, L)}` : refundRec.supplierDueDate ? ` · ${t("due {d}", { d: fmtDate(refundRec.supplierDueDate, L) })}` : ""}
+                      </div>
+                      {refundRec.supplierFee > 0 && <div className="mt-1.5 text-[12px] text-ink-3">{t("Supplier kept {v} as a penalty", { v: sar(refundRec.supplierFee) })}</div>}
+                      {due && can(u, "finance.reconcile") && (
+                        <details className="mt-3"><summary className="cursor-pointer text-[12.5px] text-ink-2 hover:text-ink">{t("Mark received")}</summary>
+                          <ActionForm action={supplierRefundReceived} className="mt-2 space-y-2">
+                            <input type="hidden" name="refundId" value={refundRec.id} /><input type="hidden" name="bookingId" value={b.id} />
+                            <input type="hidden" name="method" value={refundRec.supplierMethod} />
+                            {refundRec.supplierMethod === "bank"
+                              ? <select name="account" className="field h-9" defaultValue={refundRec.supplierAccount ?? b.account}>{accOpts.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}</select>
+                              : <select name="portalId" className="field h-9" defaultValue={refundRec.supplierPortalId ?? ""}>{portalList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
+                            <input name="amount" defaultValue={amountInput(refundRec.supplierAmount)} inputMode="decimal" className="field h-9 num" dir="ltr" />
+                            <input type="date" name="date" defaultValue={today} max={today} className="field h-9" dir="ltr" />
+                            <SubmitButton variant="outline" size="sm">{t("Confirm received")}</SubmitButton>
+                          </ActionForm>
+                        </details>
+                      )}
+                    </>)}
+                  </div>
                 </div>
-                <div className="rounded-2xl bg-surface-2 p-4 ring-1 ring-line">
-                  <div className="text-[12px] font-medium uppercase tracking-wide text-ink-3">{t("Supplier")}</div>
-                  <div className="mt-2 flex items-baseline justify-between"><span className="text-[13px] text-ink-2">{t("Paid to supplier")}</span><span className="num text-[14px]" dir="ltr">{sar(refundSummary.supplierPaid)}</span></div>
-                  {refundSummary.supplierFee > 0 && <div className="mt-1.5 flex items-baseline justify-between"><span className="text-[13px] text-ink-3">{t("Supplier kept (penalty)")}</span><span className="num text-[13px] text-ink-3" dir="ltr">− {sar(refundSummary.supplierFee)}</span></div>}
-                  <div className="mt-2 flex items-baseline justify-between border-t border-line pt-2"><span className="text-[13px] font-medium">{t("Returned by supplier")}</span><span className="num text-[16px] font-medium text-ok" dir="ltr">{sar(refundSummary.returnedBySupplier)}</span></div>
-                </div>
-              </div>
-              <p className="mt-3 text-[12px] text-ink-3">{t("Net kept on this cancellation: {v} (what the client paid in fees minus the supplier's penalty). The sale's original margin no longer counts toward profit.", { v: sar(refundSummary.clientFee - refundSummary.supplierFee) })}</p>
-            </Card>
-          )}
+                <p className="mt-3 text-[12px] text-ink-3">{t("The sale's original margin no longer counts toward profit. Net kept on the cancellation: {v}.", { v: sar(refundRec.clientFee - refundRec.supplierFee) })}</p>
+              </Card>
+            );
+          })()}
 
           {b.netCost > 0 && (
             <Card>
@@ -364,22 +397,12 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
               <div className="space-y-4">
                 {b.status === "issued" && !refund && (
                   <details><summary className="flex cursor-pointer list-none items-center gap-2 text-[13.5px] text-ink-2 hover:text-ink"><RotateCcw className="size-4" />{t("Request a refund")}</summary>
-                    <ActionForm action={requestRefund} className="mt-3 space-y-2"><input type="hidden" name="id" value={b.id} />
-                      <textarea name="reason" rows={2} className="field" placeholder={t("Why? Directors approve refunds")} />
-                      {supplierPay && supplierPay.sp.status === "settled" && (
-                        <label className="block">
-                          <span className="mb-1 block text-[12px] text-ink-3">{t("Supplier's cancellation fee")} <span className="text-ink-4">· {t("leave blank if they refund the full {amt}", { amt: `SAR ${sar(b.netCost)}` })}</span></span>
-                          <input name="supplierFee" inputMode="decimal" placeholder="0.00" className="field h-10" dir="ltr" />
-                        </label>
-                      )}
-                      {cleared > 0 && (
-                        <label className="block">
-                          <span className="mb-1 block text-[12px] text-ink-3">{t("Fee you keep from the client")} <span className="text-ink-4">· {t("leave blank if you refund the full {amt}", { amt: `SAR ${sar(cleared)}` })}</span></span>
-                          <input name="clientFee" inputMode="decimal" placeholder="0.00" className="field h-10" dir="ltr" />
-                        </label>
-                      )}
-                      {u.isDirector && <ApprovalToggle />}
-                      <SubmitButton variant="outline" size="sm">{u.isDirector ? t("Refund") : t("Send refund request")}</SubmitButton></ActionForm></details>
+                    <RefundForm bookingId={b.id} accounts={accOpts} defaultAccount={b.account}
+                      clearedReceived={cleared} supplierPaid={supplierPay?.sp.status === "settled" ? supplierPaidAmt : 0}
+                      defaultSupplierMethod={supplierPay?.sp.source === "portal" ? "credit" : "bank"} defaultPortalId={supplierPay?.sp.portalId ?? null}
+                      portals={portalList.map((p) => ({ id: p.id, name: p.name }))} staff={staff} myUserId={u.id} isDirector={u.isDirector}
+                      today={today} dueDefault={addDays(today, settings.supplierRefundDays)} />
+                  </details>
                 )}
                 {refund && <Link href={`/adminwork/approvals/${refund.id}`} className="flex items-center gap-2 text-[13.5px] text-ink-2 hover:text-ink"><RotateCcw className="size-4" />{t("Refund requested")} · {refund.ref}</Link>}
                 {voidReq ? (

@@ -20,8 +20,9 @@ export async function portalBalances(q: Q = db) {
     portalId: schema.portalLedger.portalId, direction: schema.portalLedger.direction,
     total: sql<number>`coalesce(sum(${schema.portalLedger.amount}),0)::bigint`.mapWith(Number),
   }).from(schema.portalLedger).where(eq(schema.portalLedger.status, "settled")).groupBy(schema.portalLedger.portalId, schema.portalLedger.direction);
-  // A voided/refunded sale returns its funds to the portal, so its usage drops out of the balance.
-  const live = sql`NOT EXISTS (SELECT 1 FROM ${schema.bookings} bx WHERE bx.id = ${schema.supplierPayments.bookingId} AND bx.status IN ('void','refunded'))`;
+  // A voided sale's credit usage drops out immediately. A refunded sale keeps its usage (the credit was really
+  // drawn); the supplier reverses it separately — a credit reversal posts an explicit portal entry when it lands.
+  const live = sql`NOT EXISTS (SELECT 1 FROM ${schema.bookings} bx WHERE bx.id = ${schema.supplierPayments.bookingId} AND bx.status = 'void')`;
   const use = await q.select({
     portalId: schema.supplierPayments.portalId,
     total: sql<number>`coalesce(sum(${schema.supplierPayments.amount}),0)::bigint`.mapWith(Number),
@@ -56,7 +57,7 @@ export async function portalStatement(q: Q, portalId: string, limit = 60) {
     UNION ALL
     (SELECT sp.paid_on::text, 'usage', coalesce(b.ref,'sale'), sp.supplier, -sp.amount::bigint, sp.status, u.name
        FROM supplier_payments sp JOIN bookings b ON b.id = sp.booking_id LEFT JOIN users u ON u.id = sp.recorded_by
-       WHERE sp.source='portal' AND sp.portal_id = ${portalId} AND sp.status <> 'cancelled' AND b.status NOT IN ('void','refunded'))
+       WHERE sp.source='portal' AND sp.portal_id = ${portalId} AND sp.status <> 'cancelled' AND b.status <> 'void')
     ORDER BY date DESC LIMIT ${limit}`);
   return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
 }

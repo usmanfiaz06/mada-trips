@@ -698,3 +698,35 @@ export const clientStatements = pgTable("client_statements", {
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
 }, (t) => [index("client_statements_client_idx").on(t.clientId, t.createdAt)]);
+
+/* ───────────── Refunds ───────────── */
+// A refund has two legs that don't happen at the same time. The CUSTOMER leg is money we send back now (from
+// a bank, cash, a card reversal, or a credit note). The SUPPLIER leg is what the supplier returns to us —
+// often later, and either as money back to a bank or as a reversal onto a B2B credit line. We track its state
+// (received | due | waived) and, while due, keep a follow-up reminder so it isn't forgotten.
+export const refunds = pgTable("refunds", {
+  id: id(),
+  ref: text("ref").notNull().unique(),                  // RF-1001
+  bookingId: uuid("booking_id").notNull().references(() => bookings.id),
+  reason: text("reason"),
+  // Customer leg — happens now.
+  customerAmount: money("customer_amount").notNull().default(0),   // what we actually returned to the client
+  customerMethod: text("customer_method").notNull().default("transfer"), // transfer | cash | card | credit_note
+  customerAccount: text("customer_account"),            // bank key, for transfer/card
+  customerHolder: uuid("customer_holder").references(() => users.id), // who paid it out, for a cash refund
+  customerDate: date("customer_date").notNull(),
+  clientFee: money("client_fee").notNull().default(0),  // what we kept from the client
+  // Supplier leg — may be pending.
+  supplierStatus: text("supplier_status").notNull().default("due"), // received | due | waived
+  supplierMethod: text("supplier_method").notNull().default("bank"), // bank | credit
+  supplierAmount: money("supplier_amount").notNull().default(0),     // what the supplier returns (cost − penalty)
+  supplierFee: money("supplier_fee").notNull().default(0),           // penalty the supplier keeps
+  supplierAccount: text("supplier_account"),            // bank key, for a bank reversal
+  supplierPortalId: uuid("supplier_portal_id").references(() => portals.id), // portal, for a credit reversal
+  supplierDueDate: date("supplier_due_date"),           // when we expect it back (drives the reminder)
+  supplierReceivedDate: date("supplier_received_date"),
+  reminderTaskId: uuid("reminder_task_id").references(() => tasks.id),
+  createdBy: uuid("created_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("refunds_booking_idx").on(t.bookingId), index("refunds_supplier_status_idx").on(t.supplierStatus)]);
