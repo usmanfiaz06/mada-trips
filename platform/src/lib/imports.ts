@@ -40,33 +40,75 @@ function itinerarySummary(it: ParsedItinerary): { description: string; travelDat
   return { description: route, travelDate: first?.departDate || null, supplier: first?.airline || null };
 }
 
-/** Create a pending import from a parsed ticket (bytes) and/or a note/email body carrying the code. */
+export type ImportAttachment = { name: string; bytes: Uint8Array };
+
+/**
+ * An email often carries several attachments — logos, signatures, an invoice, the e-ticket. We don't trust
+ * the filename: we try to PARSE each PDF and keep the one that actually reads as an itinerary (a PNR and
+ * flight legs win). The filename only breaks ties. Non-PDFs are ignored by the caller before we get here.
+ */
+async function pickTicket(cands: ImportAttachment[]): Promise<{ parsed: ParsedItinerary | null; file: string | null; considered: string[] }> {
+  const considered = cands.map((c) => c.name).filter(Boolean);
+  let best: { parsed: ParsedItinerary | null; file: string | null; score: number } = { parsed: null, file: null, score: -Infinity };
+  for (const c of cands) {
+    const hintUp = /ticket|itinerary|e-?tkt|etkt|coupon|boarding|pnr/i.test(c.name) ? 2 : 0;
+    const hintDown = /invoice|receipt|credit|debit|statement|quotation|payment/i.test(c.name) ? 4 : 0;
+    let parsed: ParsedItinerary | null = null;
+    try { const r = await parseAirlineTicket(c.bytes); if (r.ok) parsed = r.data; } catch { /* unreadable → score as a non-ticket */ }
+    const legs = parsed ? parsed.items.filter((x) => (x as { kind: string }).kind === "flight").length : 0;
+    const content = parsed ? (parsed.bookingRef ? 3 : 0) + legs * 3 + (parsed.ticketNumbers ? 2 : 0) + (parsed.passengers.length ? 1 : 0) : 0;
+    const score = content + hintUp - hintDown;
+    if (score > best.score) best = { parsed: content > 0 ? parsed : null, file: c.name || null, score };
+  }
+  return { parsed: best.parsed, file: best.file, considered };
+}
+
+/** Attribute an inbound email to the agent who sent it: exact email match first, then exact display name. */
+export async function matchUser(q: Tx | typeof db, email: string | null, name: string | null): Promise<string | null> {
+  if (email) {
+    const [u] = await q.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.active, true), ilike(schema.users.email, email))).limit(1);
+    if (u) return u.id;
+  }
+  if (name && name.length >= 2) {
+    const [u] = await q.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.active, true), ilike(schema.users.name, name))).limit(1);
+    if (u) return u.id;
+  }
+  return null;
+}
+
+/** Create a pending import from one or more attachments and/or a note/email body carrying the code. */
 export async function createImport(tx: Tx, input: {
-  source: "email" | "upload"; bytes?: Uint8Array | null; text: string | null; subject?: string | null; fromEmail?: string | null; createdBy?: string | null;
+  source: "email" | "upload"; attachments?: ImportAttachment[]; bytes?: Uint8Array | null; text: string | null;
+  subject?: string | null; fromEmail?: string | null; fromName?: string | null; createdBy?: string | null;
 }) {
   const code = parseImportCode(input.text ?? input.subject ?? "");
-  let parsed: ParsedItinerary | null = null;
-  if (input.bytes && input.bytes.length) {
-    const r = await parseAirlineTicket(input.bytes);
-    if (r.ok) parsed = r.data;
-  }
+  const cands: ImportAttachment[] = [...(input.attachments ?? [])].filter((c) => c?.bytes?.length);
+  if (input.bytes && input.bytes.length) cands.push({ name: "upload.pdf", bytes: input.bytes });
+  const picked = await pickTicket(cands);
+  const parsed = picked.parsed;
   const sum = parsed ? itinerarySummary(parsed) : { description: "", travelDate: null, supplier: null };
   const matchedClientId = await matchClient(tx, code.clientHint);
+  // Who it's from → the agent, so the sale is credited to them even when their address isn't a user account.
+  const agentId = input.createdBy ?? (input.source === "email" ? await matchUser(tx, input.fromEmail ?? null, input.fromName ?? null) : null);
+  const details: Record<string, unknown> = parsed ? { itinerary: parsed } : {};
+  if (picked.file) details.sourceFile = picked.file;
+  if (picked.considered.length > 1) details.attachmentsConsidered = picked.considered;
   const ref = await nextRef(tx, "IMP");
   const [imp] = await tx.insert(schema.saleImports).values({
     ref, source: input.source, status: "pending",
-    fromEmail: input.fromEmail ?? null, subject: input.subject ?? null, rawText: input.text?.slice(0, 20000) ?? null,
+    fromEmail: input.fromEmail ?? null, fromName: input.fromName ?? null, subject: input.subject ?? null, rawText: input.text?.slice(0, 20000) ?? null,
     serviceType: "flight",
     supplier: sum.supplier, pnr: parsed?.bookingRef || null, ticketNumbers: parsed?.ticketNumbers || null,
     passengers: parsed ? parsed.passengers.map((p) => p.name).join(", ") : null,
     travellers: parsed ? parsed.passengers.map((p) => ({ name: p.name })) : [],
     description: sum.description, travelDate: sum.travelDate,
-    details: parsed ? { itinerary: parsed } : {},
+    details,
     netCost: code.cost, sellPrice: code.sell, clientHint: code.clientHint, matchedClientId,
-    createdBy: input.createdBy ?? null,
+    createdBy: agentId,
   }).returning();
-  await audit(tx, { actorId: input.createdBy ?? null, action: "import.received", entityType: "import", entityId: imp.id, entityRef: ref,
-    summary: `Booking import ${ref} from ${input.source}${sum.description ? ` · ${sum.description}` : ""}${code.sell ? ` · sell ${sar(code.sell)}` : ""}` });
+  const who = input.fromName || input.fromEmail;
+  await audit(tx, { actorId: agentId, action: "import.received", entityType: "import", entityId: imp.id, entityRef: ref,
+    summary: `Booking import ${ref} from ${input.source}${who ? ` · ${who}` : ""}${sum.description ? ` · ${sum.description}` : ""}${code.sell ? ` · sell ${sar(code.sell)}` : ""}` });
   return imp;
 }
 

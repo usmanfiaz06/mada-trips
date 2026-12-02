@@ -104,7 +104,12 @@ The webhook matches field names loosely, so most no-code tools work without fidd
 
 - Authentication: send the secret as the `x-mada-secret` header, an `Authorization: Bearer <secret>`
   header, or a `?key=<secret>` query parameter. Wrong/missing secret → `401`.
-- Only the **first PDF** attachment is read; other file types are ignored.
+- **Attachments:** every PDF is considered, inline images (logos, signatures) are skipped, and the
+  **e-ticket is picked by parsing** each one — the PDF that reads as a real itinerary wins, with the
+  filename only breaking ties. Non-PDFs are ignored.
+- **Sender:** the "from" name and address are kept, and the booking is **credited to the agent** whose
+  user account matches the sender (exact email, then exact display name). An unrecognised sender leaves
+  sold-by for the confirmer to set. So multiple agents can all forward to the same mailbox.
 - Response: `{ "ok": true, "ref": "IMP-1001", "id": "…" }`.
 
 ### Zapier / Make / Gmail alternative

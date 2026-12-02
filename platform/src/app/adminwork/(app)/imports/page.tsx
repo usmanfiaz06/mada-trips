@@ -42,6 +42,7 @@ export default async function ImportsInbox() {
                         </div>
                         <div className="mt-0.5 truncate text-[12.5px] text-ink-3">
                           {imp.ref}
+                          {imp.source === "email" && (imp.fromName || imp.fromEmail) ? ` · ${t("from")} ${imp.fromName || imp.fromEmail}` : ""}
                           {imp.supplier ? ` · ${imp.supplier}` : ""}
                           {imp.clientHint ? ` · ${t("for")} ${imp.clientHint}` : ""}
                           {` · ${timeAgo(imp.createdAt, t.locale)}`}

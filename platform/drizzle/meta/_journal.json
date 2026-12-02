@@ -218,6 +218,13 @@
       "when": 1790851568234,
       "tag": "0030_sale_imports",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1790851569234,
+      "tag": "0031_import_from_name",
+      "breakpoints": true
     }
   ]
 }

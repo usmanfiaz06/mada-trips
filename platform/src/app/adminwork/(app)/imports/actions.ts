@@ -7,7 +7,7 @@ import { toHalalas } from "@/lib/money";
 import { isUuid, isIsoDate, detectFileType } from "@/lib/security";
 import { isValidAccount } from "@/lib/accounts";
 import { flash, optStr, str, toState, type ActionState } from "@/lib/actions";
-import { createImport, confirmImport, dismissImport } from "@/lib/imports";
+import { createImport, confirmImport, dismissImport, type ImportAttachment } from "@/lib/imports";
 
 /** Capture a booking by pasting the confirmation text and/or attaching the carrier PDF, straight into the inbox. */
 export async function captureImport(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -16,17 +16,18 @@ export async function captureImport(_: ActionState, fd: FormData): Promise<Actio
   const text = str(fd, "text");
   const file = fd.get("file");
   const hasFile = file instanceof File && file.size > 0;
-  let bytes: Buffer | null = null;
+  const attachments: ImportAttachment[] = [];
   if (hasFile) {
     if (file.size > 10 * 1024 * 1024) return { error: "The attached file must be under 10 MB", fields: { file: "x" } };
-    bytes = Buffer.from(await file.arrayBuffer());
+    const bytes = Buffer.from(await file.arrayBuffer());
     const mime = detectFileType(bytes);
     if (mime !== "application/pdf") return { error: "Attach the e-ticket as a PDF", fields: { file: "x" } };
+    attachments.push({ name: file.name?.replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 200) || "upload.pdf", bytes });
   }
   if (!hasFile && text.length < 8) return { error: "Paste the booking details, attach the e-ticket PDF, or both" };
   try {
     await db.transaction(async (tx) => {
-      await createImport(tx, { source: "upload", bytes, text: text || null, createdBy: u.id });
+      await createImport(tx, { source: "upload", attachments, text: text || null, createdBy: u.id });
     });
     await flash("Added to the import inbox");
   } catch (e) { return toState(e); }
