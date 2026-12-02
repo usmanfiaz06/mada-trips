@@ -742,6 +742,7 @@ export const saleImports = pgTable("sale_imports", {
   source: text("source").notNull().default("upload"), // email | upload
   status: text("status").notNull().default("pending"), // pending | confirmed | dismissed
   fromEmail: text("from_email"),
+  fromName: text("from_name"),                        // sender display name, for attribution when email ≠ a user
   subject: text("subject"),
   rawText: text("raw_text"),                          // the email body / pasted text, for reference
   serviceType: text("service_type").notNull().default("flight"),

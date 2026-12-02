@@ -50,6 +50,11 @@ export default async function ConfirmImport({ params }: { params: Promise<{ id: 
   const itinerary = (imp.details as { itinerary?: { items?: unknown[] } } | null)?.itinerary;
   const legs = (itinerary?.items ?? []).filter((x): x is Flight => (x as { kind?: string }).kind === "flight");
   const travellers = (imp.travellers as { name: string }[] | null) ?? [];
+  const sourceFile = (imp.details as { sourceFile?: string } | null)?.sourceFile ?? null;
+  // The agent this booking is credited to (matched from the sender). Fall back to the person confirming.
+  const agent = imp.createdBy ? sellerRows.find((r) => r.id === imp.createdBy) : null;
+  const senderLabel = imp.fromName && imp.fromEmail ? `${imp.fromName} · ${imp.fromEmail}` : (imp.fromName || imp.fromEmail || "—");
+  const defaultSoldBy = agent ? agent.id : u.id;
 
   return (
     <>
@@ -70,7 +75,7 @@ export default async function ConfirmImport({ params }: { params: Promise<{ id: 
               ticketNumbers: imp.ticketNumbers ?? "",
               sellPrice: imp.sellPrice != null ? amountInput(Number(imp.sellPrice)) : "",
               netCost: imp.netCost != null ? amountInput(Number(imp.netCost)) : "",
-              soldBy: u.id,
+              soldBy: defaultSoldBy,
             }} />
         </Card>
 
@@ -78,13 +83,20 @@ export default async function ConfirmImport({ params }: { params: Promise<{ id: 
           <Card>
             <CardHead title={t("What we read")} />
             <KV cols={1} items={[
-              [t("Source"), imp.source === "email" ? `${t("Email")}${imp.fromEmail ? ` · ${imp.fromEmail}` : ""}` : t("Added by hand")],
+              [t("Source"), imp.source === "email" ? t("Email") : t("Added by hand")],
+              ...(imp.source === "email" ? [[t("Sent by"), senderLabel] as [string, string]] : []),
+              ...(sourceFile ? [[t("Read from"), sourceFile] as [string, string]] : []),
               [t("Passengers"), travellers.length ? travellers.map((x) => x.name).join(", ") : (imp.passengers || "—")],
               ["PNR", imp.pnr || "—"],
               [t("Tickets"), imp.ticketNumbers || "—"],
               [t("Client hint"), imp.clientHint || "—"],
             ]} />
-            {imp.matchedClientId && <div className="mt-3"><Badge tone="ok" dot>{t("Matched to an existing client")}</Badge></div>}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {agent
+                ? <Badge tone="ok" dot>{t("Credited to")} {agent.name}</Badge>
+                : imp.source === "email" && <Badge tone="warn" dot>{t("Sender not a known agent — set sold-by")}</Badge>}
+              {imp.matchedClientId && <Badge tone="ok" dot>{t("Matched to an existing client")}</Badge>}
+            </div>
             {legs.length > 0 && (
               <div className="mt-4 grid gap-1.5">
                 {legs.map((f, i) => (
