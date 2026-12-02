@@ -11,19 +11,29 @@ stray email can never create money movements on its own.
 ## The one thing we can't read: the selling price
 
 A supplier's confirmation shows the **net cost**, never what we charge the customer. So the agent
-adds a tiny code to the email/note and we read the rest:
+adds a short note (plain language — not a rigid code) and we read the rest:
 
 ```
-COST 1800  SELL 2200  CLIENT KEO
+from Akbar Travel purchased at SAR 1070 for KEO sold at 1123
 ```
 
-- `COST` / `BUY` / `NET` → our net cost
-- `SELL` / `PRICE` / `SELLING` → the price to the customer
-- `CLIENT` / `FOR` → who it's for (matched to an existing client automatically)
-- Compact form also works: `C1800 S2200`
+All of these are understood (case-insensitive):
+- **Net cost:** `COST / BUY / NET / purchased at / bought at / from <supplier> at …`
+- **Selling price:** `SELL / SELLING / PRICE / SP / sold at / sold for …`
+- **Supplier:** `from <name>` / `supplier: <name>` — mapped to a known B2B portal (Akbar Travel, TBO,
+  iTrip, …); if it's one of our portals, the supplier cost defaults to being drawn on that portal.
+- **Client:** `CLIENT / for / customer <name>` — matched to an existing client automatically.
+- Compact form still works: `C1070 S1123`.
 
 Anything missing is just left blank on the draft and filled in on the confirm screen. The agent
-always reviews before confirming, so the code is a convenience, not a requirement.
+always reviews before confirming, so the note is a convenience, not a requirement.
+
+## What we read from the attachment
+
+We **parse** each PDF to find the e-ticket (ignoring invoices, logos and signatures) and pull out the
+**PNR, ticket numbers, passengers, route and travel date**. For familiar airline/Amadeus e-tickets the
+full itinerary is read; for other layouts we still sniff out the PNR, ticket number and route (validated
+against real IATA codes) so the confirm screen is pre-filled rather than blank.
 
 ## Three ways a booking gets into the inbox
 
