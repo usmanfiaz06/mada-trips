@@ -6,6 +6,7 @@ import { requirePerm, can } from "@/lib/auth";
 import { getT } from "@/lib/i18n";
 import { bankMovements, cashPosition } from "@/lib/finance";
 import { portalBalances } from "@/lib/portals";
+import { pendingSupplierRefunds } from "@/lib/refunds";
 import { bspClosings } from "@/lib/bsp";
 import { getSettings } from "@/lib/settings";
 import { METHOD } from "@/lib/labels";
@@ -42,6 +43,7 @@ export default async function FinancePage() {
   const partnerList = canRec ? await db.select({ id: schema.partners.id, name: schema.partners.name }).from(schema.partners).orderBy(schema.partners.sort) : [];
   const staff = canRec ? await db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(eq(schema.users.active, true)).orderBy(schema.users.name) : [];
   const portals = await portalBalances();
+  const supplierRefunds = await pendingSupplierRefunds();
 
   return (
     <>
@@ -79,6 +81,23 @@ export default async function FinancePage() {
                 <div className="num mt-1 text-[22px]" dir="ltr">{sar(Math.abs(p.balance))}</div>
                 <div className="mt-1 text-[11.5px] text-ink-3">{p.creditLimit ? t("{v} credit line · {h} spendable", { v: sar(p.creditLimit), h: sar(p.headroom) }) : t("prepaid")}{p.pending > 0 ? ` · ${t("{v} pending", { v: sar(p.pending) })}` : ""}</div>
               </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {supplierRefunds.length > 0 && (
+        <Card className="mt-4">
+          <CardHead title={t("Supplier refunds due")} hint={t("Refunds we've paid the customer where the supplier hasn't returned the money yet. Mark each received on its sale once it lands.")} />
+          <div className="space-y-2">
+            {supplierRefunds.map((r) => (
+              <Link key={r.id} href={`/adminwork/sales/${r.bookingId}`} className={cx("flex items-center gap-3 rounded-2xl px-4 py-3 ring-1 transition hover:ring-line-strong", r.overdue ? "bg-bad-soft ring-bad/30" : "bg-surface-2 ring-line")}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13.5px]">{r.supplier ?? "—"} <span className="text-ink-3">· {r.bookingRef} · {r.client}</span></span>
+                  <span className="block text-[12px] text-ink-3">{r.method === "credit" ? t("credit-line reversal") : t("to the bank")}{r.dueDate ? ` · ${r.overdue ? t("overdue since {d}", { d: fmtDate(r.dueDate, L) }) : t("due {d}", { d: fmtDate(r.dueDate, L) })}` : ""}</span>
+                </span>
+                <span className={cx("num shrink-0 text-[14px]", r.overdue ? "text-bad" : "text-ink")} dir="ltr">{sar(r.amount)}</span>
+              </Link>
             ))}
           </div>
         </Card>

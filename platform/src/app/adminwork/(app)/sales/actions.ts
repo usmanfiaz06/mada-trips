@@ -14,7 +14,7 @@ import { createApproval } from "@/lib/approvals";
 import { clientExposure } from "@/lib/finance";
 import { issueCheck } from "@/lib/issuance";
 import { canViewRecord } from "@/lib/access";
-import { isUuid, safeNext } from "@/lib/security";
+import { isUuid, isIsoDate, safeNext } from "@/lib/security";
 import { flash, optStr, str, toState, zodError, type ActionState } from "@/lib/actions";
 import { validateItinerary, fullRoute } from "@/lib/itinerary";
 import { cleanDetails, cleanTravellers, describeService, type Traveller } from "@/lib/services";
@@ -457,11 +457,14 @@ export async function requestRefund(_: ActionState, fd: FormData): Promise<Actio
   const id = str(fd, "id"), reason = str(fd, "reason");
   if (!reason) return { error: "Explain the refund so directors can decide" };
   if (reason.length > 1000) return { error: "Keep the reason under 1,000 characters" };
-  // Cancellation fees (optional): what the supplier keeps of the money we paid them, and what we keep of
-  // the money the client paid us. Zero means a clean full refund both ways.
-  let supplierFee: number, clientFee: number;
-  try { supplierFee = Math.max(0, toHalalas(optStr(fd, "supplierFee") ?? "")); clientFee = Math.max(0, toHalalas(optStr(fd, "clientFee") ?? "")); }
-  catch { return { error: "Enter the cancellation fees as plain amounts, e.g. 150 or 150.00" }; }
+  const custMethod = (["transfer", "cash", "card", "credit_note"].includes(str(fd, "custMethod")) ? str(fd, "custMethod") : "transfer") as "transfer" | "cash" | "card" | "credit_note";
+  const supStatus = (["received", "due", "waived"].includes(str(fd, "supStatus")) ? str(fd, "supStatus") : "due") as "received" | "due" | "waived";
+  const supMethod = (str(fd, "supMethod") === "credit" ? "credit" : "bank") as "bank" | "credit";
+  let clientFee: number, supplierFee: number;
+  try { clientFee = Math.max(0, toHalalas(optStr(fd, "clientFee") ?? "")); supplierFee = Math.max(0, toHalalas(optStr(fd, "supplierFee") ?? "")); }
+  catch { return { error: "Enter the fees as plain amounts, e.g. 150 or 150.00" }; }
+  const today = riyadhDate();
+  const custDate = isIsoDate(str(fd, "custDate")) ? str(fd, "custDate") : today;
   try {
     await loadScopedBooking(u, id);
     await db.transaction(async (tx) => {
@@ -469,22 +472,50 @@ export async function requestRefund(_: ActionState, fd: FormData): Promise<Actio
       if (b.status !== "issued") throw new Error("Only issued sales can be refunded");
       const [open] = await tx.select().from(schema.approvalRequests).where(and(eq(schema.approvalRequests.entityId, id), eq(schema.approvalRequests.kind, "refund"), eq(schema.approvalRequests.status, "pending")));
       if (open) throw new Error(`A refund request (${open.ref}) is already open`);
-      // A fee can't exceed the money that actually moved on each side.
       const [sp] = await tx.select().from(schema.supplierPayments).where(and(eq(schema.supplierPayments.bookingId, id), eq(schema.supplierPayments.status, "settled")));
       const supplierPaid = sp?.amount ?? 0;
       const clearedReceived = (await tx.select({ total: sql<number>`coalesce(sum(${schema.payments.amount}),0)::bigint`.mapWith(Number) }).from(schema.payments).where(and(eq(schema.payments.bookingId, id), isNotNull(schema.payments.clearedOn))))[0].total;
-      if (supplierFee > supplierPaid) throw new Error(`The supplier's fee can't be more than the SAR ${sar(supplierPaid)} paid to the supplier`);
-      if (clientFee > clearedReceived) throw new Error(`The client's fee can't be more than the SAR ${sar(clearedReceived)} the client paid`);
-      const notes: string[] = [];
-      if (supplierFee > 0) notes.push(`Supplier keeps SAR ${sar(supplierFee)}`);
-      if (clientFee > 0) notes.push(`We keep SAR ${sar(clientFee)} from the client`);
-      const fullReason = notes.length ? `${reason}\n\n${notes.join(" · ")}.` : reason;
-      const r = await createApproval(tx, { kind: "refund", entityType: "booking", entityId: id, title: `Refund ${b.ref} · ${b.passengers}`, amount: b.sellPrice, reason: fullReason, requestedBy: u.id, payload: { supplierFee, clientFee }, forceApproval: str(fd, "sendForApproval") === "on" });
+      if (clientFee > clearedReceived) throw new Error(`The fee you keep can't be more than the SAR ${sar(clearedReceived)} the client paid`);
+      if (supplierFee > supplierPaid) throw new Error(`The supplier's penalty can't be more than the SAR ${sar(supplierPaid)} paid to the supplier`);
+      // The customer leg is money out now; the supplier leg is what we get back (possibly later).
+      const customerAmount = Math.max(0, clearedReceived - clientFee);
+      const supplierAmount = supStatus === "waived" ? 0 : Math.max(0, supplierPaid - supplierFee);
+      const payload = {
+        reason,
+        customer: { amount: customerAmount, method: custMethod, account: custMethod === "transfer" || custMethod === "card" ? (optStr(fd, "custAccount") ?? b.account) : null,
+          holderId: custMethod === "cash" ? optStr(fd, "custHolder") : null, date: custDate, clientFee },
+        supplier: { status: supStatus, method: supMethod, amount: supplierAmount, fee: supStatus === "waived" ? supplierPaid : supplierFee,
+          account: supMethod === "bank" ? (optStr(fd, "supAccount") ?? b.account) : null, portalId: supMethod === "credit" ? (optStr(fd, "supPortal") ?? sp?.portalId ?? null) : null,
+          dueDate: supStatus === "due" ? (isIsoDate(str(fd, "supDueDate")) ? str(fd, "supDueDate") : null) : null,
+          receivedDate: supStatus === "received" ? (isIsoDate(str(fd, "supReceivedDate")) ? str(fd, "supReceivedDate") : custDate) : null },
+      };
+      const r = await createApproval(tx, { kind: "refund", entityType: "booking", entityId: id, title: `Refund ${b.ref} · ${b.passengers}`, amount: b.sellPrice, reason, requestedBy: u.id, payload, forceApproval: str(fd, "sendForApproval") === "on" });
       await flash(r.status === "approved" ? `${b.ref} refunded` : `Refund request ${r.ref} sent`);
     });
   } catch (e) { return toState(e); }
   revalidatePath("/adminwork", "layout");
   redirect(`/adminwork/sales/${id}`);
+}
+
+/** Mark a pending supplier refund as received — posts the money back (bank or credit line) and closes the reminder. */
+export async function supplierRefundReceived(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  if (!can(u, "finance.reconcile")) return { error: "Only finance can settle a supplier refund" };
+  const refundId = str(fd, "refundId"), bookingId = str(fd, "bookingId");
+  if (!isUuid(refundId)) return { error: "Refund not found" };
+  const method = (str(fd, "method") === "credit" ? "credit" : "bank") as "bank" | "credit";
+  const date = isIsoDate(str(fd, "date")) ? str(fd, "date") : riyadhDate();
+  try {
+    const amount = Math.max(0, toHalalas(optStr(fd, "amount") ?? "0"));
+    const { markSupplierReceived } = await import("@/lib/refunds");
+    await db.transaction((tx) => markSupplierReceived(tx, refundId, {
+      method, amount, account: method === "bank" ? optStr(fd, "account") : null, portalId: method === "credit" ? optStr(fd, "portalId") : null, date,
+    }, u.id));
+    await flash("Supplier refund recorded");
+  } catch (e) { return toState(e); }
+  revalidatePath("/adminwork", "layout");
+  if (isUuid(bookingId)) redirect(`/adminwork/sales/${bookingId}`);
+  return null;
 }
 
 /**

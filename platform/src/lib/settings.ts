@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = {
   cashMoveLimit: 2_000_000,         // SAR 20,000: a bank deposit/withdrawal/transfer under this needs 1 director, at or above it all directors
   refundApprovals: 1,
   saleEditMarginLimit: 500_00,      // SAR 500: a manager may correct an issued sale outright if it moves the margin by less than this; a bigger change needs a director's approval
+  supplierRefundDays: 7,            // a pending supplier refund gets a follow-up reminder this many days out
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 

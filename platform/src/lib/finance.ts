@@ -37,8 +37,10 @@ export async function partnerBalances(q: Q = db) {
 /** Cash in each bank account from what the platform knows has cleared or been paid out. */
 export async function cashPosition(q: Q = db) {
   const accounts = await q.select().from(schema.bankAccounts).orderBy(asc(schema.bankAccounts.sort), asc(schema.bankAccounts.name));
-  // A voided or refunded sale leaves the books: its received money no longer counts as cash on hand.
-  const notVoided = sql`(${schema.payments.bookingId} IS NULL OR NOT EXISTS (SELECT 1 FROM ${schema.bookings} bx WHERE bx.id = ${schema.payments.bookingId} AND bx.status IN ('void','refunded')))`;
+  // A voided sale never happened — its money drops off. A refunded sale DID happen (the client paid; we sent
+  // money back, tracked as an explicit refund), so its receipts stay in the bank and the refund movements
+  // reconcile them. Only void is excluded here.
+  const notVoided = sql`(${schema.payments.bookingId} IS NULL OR NOT EXISTS (SELECT 1 FROM ${schema.bookings} bx WHERE bx.id = ${schema.payments.bookingId} AND bx.status = 'void'))`;
   const inflow = await q.select({ account: schema.payments.account, total: sql<number>`coalesce(sum(${schema.payments.amount}),0)::bigint`.mapWith(Number) })
     .from(schema.payments).where(and(isNotNull(schema.payments.clearedOn), notVoided)).groupBy(schema.payments.account);
   const uncleared = await q.select({ account: schema.payments.account, total: sql<number>`coalesce(sum(${schema.payments.amount}),0)::bigint`.mapWith(Number) })
@@ -51,7 +53,7 @@ export async function cashPosition(q: Q = db) {
   // returns the money, so that payment no longer counts against the bank (mirrors how a cancelled sale's
   // received money drops out of inflow above). If the supplier keeps a cancellation fee, record that fee
   // as an expense so the bank still reflects the real net.
-  const suppLive = sql`NOT EXISTS (SELECT 1 FROM ${schema.bookings} bx WHERE bx.id = ${schema.supplierPayments.bookingId} AND bx.status IN ('void','refunded'))`;
+  const suppLive = sql`NOT EXISTS (SELECT 1 FROM ${schema.bookings} bx WHERE bx.id = ${schema.supplierPayments.bookingId} AND bx.status = 'void')`;
   const supp = await q.select({ account: schema.supplierPayments.account, total: sql<number>`coalesce(sum(${schema.supplierPayments.amount}),0)::bigint`.mapWith(Number) })
     .from(schema.supplierPayments).where(and(eq(schema.supplierPayments.status, "settled"), eq(schema.supplierPayments.source, "bank"), suppLive)).groupBy(schema.supplierPayments.account);
   // IATA BSP closings paid out of a company bank.
@@ -94,7 +96,8 @@ export async function cashPosition(q: Q = db) {
  * ever touched cash) are returned.
  */
 export async function cashOnHand(q: Q = db) {
-  const notVoided = sql`(${schema.payments.bookingId} IS NULL OR NOT EXISTS (SELECT 1 FROM ${schema.bookings} bx WHERE bx.id = ${schema.payments.bookingId} AND bx.status IN ('void','refunded')))`;
+  // Void excluded; a refunded cash sale keeps its receipt here and the cash refund posts an explicit out.
+  const notVoided = sql`(${schema.payments.bookingId} IS NULL OR NOT EXISTS (SELECT 1 FROM ${schema.bookings} bx WHERE bx.id = ${schema.payments.bookingId} AND bx.status = 'void'))`;
   const received = await q.select({ userId: schema.payments.cashHolder, total: sql<number>`coalesce(sum(${schema.payments.amount}),0)::bigint`.mapWith(Number) })
     .from(schema.payments).where(and(eq(schema.payments.method, "cash"), isNotNull(schema.payments.cashHolder), isNotNull(schema.payments.clearedOn), notVoided)).groupBy(schema.payments.cashHolder);
   const inTo = await q.select({ userId: schema.cashLedger.toUser, total: sql<number>`coalesce(sum(${schema.cashLedger.amount}),0)::bigint`.mapWith(Number) })
@@ -160,18 +163,18 @@ export async function collections(q: Q, opts: { team?: string } = {}) {
   return rows.map((r) => ({ ...r, owed: Number(r.owed) }));
 }
 
-export type Movement = { date: string; kind: "receipt" | "supplier" | "bsp" | "expense" | "deposit" | "withdrawal" | "transfer" | "portal" | "cashback" | "cashdeposit"; label: string; ref: string | null; amount: number; cleared: boolean; by: string | null };
+export type Movement = { date: string; kind: "receipt" | "supplier" | "bsp" | "expense" | "deposit" | "withdrawal" | "transfer" | "portal" | "cashback" | "cashdeposit" | "refund_out" | "supplier_refund"; label: string; ref: string | null; amount: number; cleared: boolean; by: string | null };
 
 /** Money in and out of one bank account, most recent first — the account's statement. */
 export async function bankMovements(q: Q, account: string, limit = 40): Promise<Movement[]> {
   const rows = await q.execute<Movement>(sql`
     (SELECT p.collected_at::date::text AS date, 'receipt' AS kind, c.name AS label, b.ref, p.amount::bigint AS amount, (p.cleared_on IS NOT NULL) AS cleared, NULL::text AS by
        FROM payments p JOIN clients c ON c.id = p.client_id LEFT JOIN bookings b ON b.id = p.booking_id
-       WHERE p.account = ${account} AND (b.id IS NULL OR b.status NOT IN ('void','refunded')))
+       WHERE p.account = ${account} AND (b.id IS NULL OR b.status <> 'void'))
     UNION ALL
     (SELECT sp.paid_on::text, 'supplier', sp.supplier, b.ref, -sp.amount::bigint, true, NULL
        FROM supplier_payments sp JOIN bookings b ON b.id = sp.booking_id
-       WHERE sp.source = 'bank' AND sp.account = ${account} AND sp.status = 'settled' AND b.status NOT IN ('void','refunded'))
+       WHERE sp.source = 'bank' AND sp.account = ${account} AND sp.status = 'settled' AND b.status <> 'void')
     UNION ALL
     (SELECT coalesce(o.paid_on::text, o.due_date::text), 'bsp', o.period, NULL, -o.amount::bigint, true, NULL
        FROM bsp_obligations o WHERE o.account = ${account} AND o.status = 'paid')
