@@ -13,6 +13,7 @@ type Props = {
   marginLimitLabel: string;
   isDirector: boolean;
   clientId: string; description: string; travelDate: string; businessDate: string; soldBy: string;
+  dueDate: string; commissionPct: string; vatAmount: string; viaBsp: boolean;
   clients: { id: string; name: string }[]; sellers: { id: string; name: string }[];
 };
 
@@ -21,7 +22,7 @@ const SERVICES = ["flight", "hotel", "visa", "package", "transport", "event", "o
 const toH = (v: string) => { const n = Number(String(v).replace(/,/g, "")); return Number.isFinite(n) ? Math.round(n * 100) : 0; };
 const show = (h: number) => (h / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function CorrectSaleForm({ id, serviceType, netCost, sellPrice, supplier, pnr, ticketNumbers, travellers, marginLimitLabel, isDirector, clientId, description, travelDate, businessDate, soldBy, clients, sellers }: Props) {
+export function CorrectSaleForm({ id, serviceType, netCost, sellPrice, supplier, pnr, ticketNumbers, travellers, marginLimitLabel, isDirector, clientId, description, travelDate, businessDate, soldBy, dueDate, commissionPct, vatAmount, viaBsp, clients, sellers }: Props) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [cost, setCost] = useState(netCost);
@@ -60,7 +61,7 @@ export function CorrectSaleForm({ id, serviceType, netCost, sellPrice, supplier,
       </div>
 
       <details className="rounded-2xl bg-surface-2 p-3.5">
-        <summary className="cursor-pointer text-[12.5px] text-ink-2 hover:text-ink">{t("More details — client, service, dates, who sold it")}</summary>
+        <summary className="cursor-pointer text-[12.5px] text-ink-2 hover:text-ink">{t("More details — client, service, dates, commission, who sold it")}</summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Client")}</span>
             <select name="clientId" defaultValue={clientId} className="field h-10">{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
@@ -72,6 +73,17 @@ export function CorrectSaleForm({ id, serviceType, netCost, sellPrice, supplier,
             <input type="date" name="travelDate" defaultValue={travelDate} className="field h-10" dir="ltr" /></label>
           <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Business day")}</span>
             <input type="date" name="businessDate" defaultValue={businessDate} className="field h-10" dir="ltr" /></label>
+          <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Due date (credit)")}</span>
+            <input type="date" name="dueDate" defaultValue={dueDate} className="field h-10" dir="ltr" /></label>
+          <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Commission %")}</span>
+            <input name="commissionPct" defaultValue={commissionPct} inputMode="decimal" className="field num" dir="ltr" /></label>
+          <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("VAT amount")}</span>
+            <input name="vatAmount" defaultValue={vatAmount} inputMode="decimal" className="field num" dir="ltr" /></label>
+          {isFlight && <div className="flex items-center gap-2 pt-6">
+            <input type="checkbox" id="viaBspCb" name="viaBsp" value="1" defaultChecked={viaBsp} className="size-4 accent-brand" />
+            <input type="hidden" name="viaBsp" value="0" />
+            <label htmlFor="viaBspCb" className="text-[13px] text-ink-2">{t("Issued via IATA BSP")}</label>
+          </div>}
           <label className="sm:col-span-2"><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Sold by")}</span>
             <select name="soldBy" defaultValue={soldBy} className="field h-10">{sellers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
         </div>

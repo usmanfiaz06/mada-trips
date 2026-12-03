@@ -21,6 +21,10 @@ export type SaleEditPatch = {
   travelDate?: string | null;
   businessDate?: string;
   soldBy?: string;
+  dueDate?: string | null;
+  commissionBps?: number;
+  viaBsp?: boolean;
+  vatAmount?: number;
 };
 
 /** How much a patch moves the margin (sell − cost) versus the current booking — drives the approval route. */
@@ -103,6 +107,13 @@ export async function applySaleEdit(tx: Tx, b: Booking, patch: SaleEditPatch, ac
   if (patch.travelDate !== undefined && patch.travelDate !== b.travelDate) { set.travelDate = patch.travelDate; changes.travelDate = { from: b.travelDate, to: patch.travelDate }; }
   if (patch.businessDate !== undefined && patch.businessDate !== b.businessDate) { set.businessDate = patch.businessDate; changes.businessDate = { from: b.businessDate, to: patch.businessDate }; }
   if (patch.soldBy !== undefined && patch.soldBy !== b.soldBy) { set.soldBy = patch.soldBy; changes.soldBy = { from: b.soldBy, to: patch.soldBy }; note.push("sold-by changed"); }
+  if (patch.dueDate !== undefined && patch.dueDate !== b.dueDate) { set.dueDate = patch.dueDate; changes.dueDate = { from: b.dueDate, to: patch.dueDate }; note.push(`due ${b.dueDate ?? "—"}→${patch.dueDate ?? "—"}`); }
+  if (patch.commissionBps !== undefined && patch.commissionBps !== b.commissionBps) { set.commissionBps = patch.commissionBps; changes.commissionBps = { from: b.commissionBps, to: patch.commissionBps }; note.push(`commission ${(b.commissionBps / 100).toFixed(2)}%→${(patch.commissionBps / 100).toFixed(2)}%`); }
+  if (patch.vatAmount !== undefined && patch.vatAmount !== b.vatAmount) { set.vatAmount = patch.vatAmount; changes.vatAmount = { from: b.vatAmount, to: patch.vatAmount }; }
+  if (patch.viaBsp !== undefined && patch.viaBsp !== b.viaBsp) {
+    if (b.bspClosingId) throw new Error("This ticket is already in a BSP closing — remove it there before changing its BSP flag");
+    set.viaBsp = patch.viaBsp; changes.viaBsp = { from: b.viaBsp, to: patch.viaBsp };
+  }
   // Moving the sale to a different client also moves which channel (retail/corporate) it reports under.
   if (patch.clientId !== undefined && patch.clientId !== b.clientId) {
     const [nc] = await tx.select({ id: schema.clients.id, type: schema.clients.type, name: schema.clients.name }).from(schema.clients).where(eq(schema.clients.id, patch.clientId));

@@ -26,6 +26,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const u = await requireUser();
   const t = await getT();
   const L = t.locale;
+  const isDirector = u.isDirector; // directors set credit on their own authority
   const [c] = await db.select().from(schema.clients).where(eq(schema.clients.id, id));
   if (!c) notFound();
   const [exposure, sales, pendingLimit, statements, billable] = await Promise.all([
@@ -116,15 +117,15 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           </InkCard>
           {c.type === "contracted" && can(u, "clients.manage") && (
             <Card>
-              <CardHead title={t("Change credit limit")} hint={t("Raising goes to directors under the approval rules. Lowering applies at once.")} />
+              <CardHead title={t("Change credit limit")} hint={isDirector ? t("Applied immediately on your authority. Lowering also applies at once.") : t("Raising goes to directors for approval. Lowering applies at once.")} />
               {pendingLimit.filter((p) => p.kind === "credit_limit").map((p) => (
                 <Link key={p.id} href={`/adminwork/approvals/${p.id}`} className="mb-3 block rounded-2xl bg-gold-soft px-3.5 py-2.5 text-[13px] text-gold-2">{t("Waiting for approval")} · {p.ref}</Link>
               ))}
               <ActionForm action={requestCreditLimit} className="space-y-2">
                 <input type="hidden" name="id" value={c.id} />
                 <input name="amount" defaultValue={amountInput(c.creditLimit)} inputMode="decimal" className="field num" dir="ltr" />
-                <input name="reason" className="field" placeholder={t("Reason (for directors)")} />
-                <SubmitButton variant="outline" className="w-full">{t("Submit")}</SubmitButton>
+                {!isDirector && <input name="reason" className="field" placeholder={t("Reason (for directors)")} />}
+                <SubmitButton variant="outline" className="w-full">{isDirector ? t("Set limit") : t("Submit for approval")}</SubmitButton>
               </ActionForm>
             </Card>
           )}
