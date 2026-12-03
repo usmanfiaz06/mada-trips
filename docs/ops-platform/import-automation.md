@@ -28,6 +28,15 @@ All of these are understood (case-insensitive):
 Anything missing is just left blank on the draft and filled in on the confirm screen. The agent
 always reviews before confirming, so the note is a convenience, not a requirement.
 
+### Zero-touch: auto-confirm clean bookings
+
+Turn on **Auto-confirm clean imports** (Finance → Ops agent) and a booking that arrives with a **matched
+client, a sane non-negative margin, a known sender, and no duplicate PNR** becomes a sale **automatically,
+with no clicks** — the moment it's received. Anything that doesn't meet all four tests still waits for
+review. Auto-confirmed sales book **on credit with the supplier left unpaid**, so no money moves without a
+human: collection and supplier payment are recorded as usual afterwards (and the Ops agent flags them).
+It's off by default; a director turns it on.
+
 ## What we read from the attachment
 
 We **parse** each PDF to find the e-ticket (ignoring invoices, logos and signatures) and pull out the

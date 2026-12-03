@@ -1,12 +1,13 @@
 import Link from "next/link";
-import { requirePerm } from "@/lib/auth";
+import { requirePerm, can } from "@/lib/auth";
 import { getT } from "@/lib/i18n";
 import { fmtDate, timeAgo } from "@/lib/dates";
+import { getSettings } from "@/lib/settings";
 import { latestRun, recentRuns, type OpsFinding } from "@/lib/ops-agent";
 import { PageHeader, Card, CardHead, Badge, Empty, Money, type Tone } from "@/components/ui";
 import { SubmitButton } from "@/components/client";
-import { Bot, ArrowRight, CheckCircle2 } from "lucide-react";
-import { runOpsAgentNow } from "./actions";
+import { Bot, ArrowRight, CheckCircle2, Zap } from "lucide-react";
+import { runOpsAgentNow, setAutoConfirm } from "./actions";
 
 export const metadata = { title: "Ops agent" };
 
@@ -31,8 +32,10 @@ const hrefFor = (f: OpsFinding): string | null => {
 
 export default async function Automations() {
   const t = await getT();
-  await requirePerm("finance.view");
-  const [run, history] = await Promise.all([latestRun(), recentRuns()]);
+  const u = await requirePerm("finance.view");
+  const [run, history, s] = await Promise.all([latestRun(), recentRuns(), getSettings()]);
+  const autoOn = !!s.autoConfirmImports;
+  const canManage = can(u, "settings.manage");
   const findings = (run?.findings as OpsFinding[] | undefined) ?? [];
   const byKind = new Map<string, OpsFinding[]>();
   for (const f of findings) { const a = byKind.get(f.kind) ?? []; a.push(f); byKind.set(f.kind, a); }
@@ -43,12 +46,11 @@ export default async function Automations() {
         subtitle={t("A scheduled sweep of the whole operation. It flags everything needing attention and opens follow-up tasks — so nothing slips.")}
         actions={<form action={runOpsAgentNow}><SubmitButton>{t("Run now")}</SubmitButton></form>} />
 
-      {!run ? (
-        <Card><Empty icon={<Bot className="size-5" />} title={t("Not run yet")} hint={t("Run it now, or it will run automatically on its daily schedule.")} /></Card>
-      ) : (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,300px)]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,300px)]">
           <div className="grid gap-4">
-            {findings.length === 0 ? (
+            {!run ? (
+              <Card><Empty icon={<Bot className="size-5" />} title={t("Not run yet")} hint={t("Run it now, or it will run automatically on its daily schedule.")} /></Card>
+            ) : findings.length === 0 ? (
               <Card><div className="flex items-center gap-3 py-4 text-ink-2"><CheckCircle2 className="size-6 text-ok" /><div><div className="font-medium text-ink">{t("All clear")}</div><div className="text-[13px] text-ink-3">{t("Nothing needs attention right now.")}</div></div></div></Card>
             ) : GROUPS.map(({ kind, label }) => {
               const items = byKind.get(kind);
@@ -80,26 +82,40 @@ export default async function Automations() {
 
           <div className="grid content-start gap-6">
             <Card>
-              <CardHead title={t("Last run")} />
-              <div className="grid gap-1.5 text-[13px]">
-                <div className="flex justify-between"><span className="text-ink-3">{t("When")}</span><span title={fmtDate(run.createdAt, t.locale, true)}>{timeAgo(run.createdAt, t.locale)}</span></div>
-                <div className="flex justify-between"><span className="text-ink-3">{t("Trigger")}</span><span>{run.trigger === "cron" ? t("Scheduled") : t("Manual")}</span></div>
-                <div className="flex justify-between"><span className="text-ink-3">{t("Findings")}</span><span>{findings.length}</span></div>
-                <div className="flex justify-between"><span className="text-ink-3">{t("Tasks opened")}</span><span>{run.tasksCreated}</span></div>
-              </div>
+              <CardHead title={t("Auto-confirm clean imports")} action={<Badge tone={autoOn ? "ok" : "neutral"} dot>{autoOn ? t("On") : t("Off")}</Badge>} />
+              <p className="mb-3 flex items-start gap-2 text-[12.5px] text-ink-3"><Zap className="mt-0.5 size-4 shrink-0 text-gold" />{t("When on, a booking that arrives with a matched client, a sane margin, a known sender and no duplicate PNR is turned into a sale automatically — no clicks. Anything less waits for review. Sales book on credit with the supplier left unpaid.")}</p>
+              {canManage ? (
+                <form action={setAutoConfirm}>
+                  <input type="hidden" name="on" value={autoOn ? "0" : "1"} />
+                  <SubmitButton variant={autoOn ? "outline" : "primary"} size="sm">{autoOn ? t("Turn off") : t("Turn on")}</SubmitButton>
+                </form>
+              ) : <p className="text-[12px] text-ink-4">{t("A director can change this.")}</p>}
             </Card>
-            <Card>
-              <CardHead title={t("Recent runs")} />
-              <ul className="grid gap-1 text-[12.5px]">
-                {history.map((h) => {
-                  const n = (h.findings as OpsFinding[]).length;
-                  return <li key={h.id} className="flex items-center justify-between py-1"><span className="text-ink-2">{h.ref} · {h.trigger === "cron" ? t("Scheduled") : t("Manual")}</span><span className="text-ink-3">{n} · {timeAgo(h.createdAt, t.locale)}</span></li>;
-                })}
-              </ul>
-            </Card>
+            {run && (
+              <Card>
+                <CardHead title={t("Last run")} />
+                <div className="grid gap-1.5 text-[13px]">
+                  <div className="flex justify-between"><span className="text-ink-3">{t("When")}</span><span title={fmtDate(run.createdAt, t.locale, true)}>{timeAgo(run.createdAt, t.locale)}</span></div>
+                  <div className="flex justify-between"><span className="text-ink-3">{t("Trigger")}</span><span>{run.trigger === "cron" ? t("Scheduled") : t("Manual")}</span></div>
+                  {!!(run.stats as Record<string, number>)?.auto_confirmed && <div className="flex justify-between"><span className="text-ink-3">{t("Auto-confirmed")}</span><span>{(run.stats as Record<string, number>).auto_confirmed}</span></div>}
+                  <div className="flex justify-between"><span className="text-ink-3">{t("Findings")}</span><span>{findings.length}</span></div>
+                  <div className="flex justify-between"><span className="text-ink-3">{t("Tasks opened")}</span><span>{run.tasksCreated}</span></div>
+                </div>
+              </Card>
+            )}
+            {run && (
+              <Card>
+                <CardHead title={t("Recent runs")} />
+                <ul className="grid gap-1 text-[12.5px]">
+                  {history.map((h) => {
+                    const n = (h.findings as OpsFinding[]).length;
+                    return <li key={h.id} className="flex items-center justify-between py-1"><span className="text-ink-2">{h.ref} · {h.trigger === "cron" ? t("Scheduled") : t("Manual")}</span><span className="text-ink-3">{n} · {timeAgo(h.createdAt, t.locale)}</span></li>;
+                  })}
+                </ul>
+              </Card>
+            )}
           </div>
-        </div>
-      )}
+      </div>
     </>
   );
 }
