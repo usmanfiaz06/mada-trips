@@ -646,6 +646,10 @@ export async function correctSale(_: ActionState, fd: FormData): Promise<ActionS
       const [seller] = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.id, str(fd, "soldBy")), eq(schema.users.active, true)));
       if (seller) patch.soldBy = seller.id;
     }
+    if (fd.has("dueDate")) patch.dueDate = isIsoDate(str(fd, "dueDate")) ? str(fd, "dueDate") : null;
+    if (optStr(fd, "commissionPct") !== null) { const pctNum = Number(str(fd, "commissionPct")); if (Number.isFinite(pctNum) && pctNum >= 0 && pctNum <= 100) patch.commissionBps = Math.round(pctNum * 100); }
+    if (optStr(fd, "vatAmount") !== null) patch.vatAmount = toHalalas(str(fd, "vatAmount"));
+    if (fd.has("viaBsp")) patch.viaBsp = str(fd, "viaBsp") === "1" || str(fd, "viaBsp") === "on";
     const reason = optStr(fd, "reason")?.slice(0, 1000) ?? "";
 
     let outcome = "";

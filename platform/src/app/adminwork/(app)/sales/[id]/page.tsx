@@ -144,6 +144,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                   supplier={b.supplier ?? ""} pnr={b.pnr ?? ""} ticketNumbers={b.ticketNumbers ?? ""}
                   travellers={travellers} marginLimitLabel={sar(settings.saleEditMarginLimit)} isDirector={u.isDirector}
                   clientId={b.clientId} description={b.description ?? ""} travelDate={b.travelDate ?? ""} businessDate={b.businessDate} soldBy={b.soldBy ?? b.preparedBy}
+                  dueDate={b.dueDate ?? ""} commissionPct={(b.commissionBps / 100).toFixed(2)} vatAmount={amountInput(b.vatAmount)} viaBsp={b.viaBsp}
                   clients={clientOpts} sellers={staff} />
               </div>
             )}

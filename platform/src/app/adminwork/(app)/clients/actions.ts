@@ -88,7 +88,7 @@ export async function requestCreditLimit(_: ActionState, fd: FormData): Promise<
         await flash("Limit lowered");
       } else {
         const r = await createApproval(tx, { kind: "credit_limit", entityType: "client", entityId: id, title: `Raise ${c.name} credit limit to SAR ${sar(amount)}`, amount, reason: str(fd, "reason") || null, requestedBy: u.id });
-        await flash(`Sent to directors (${r.ref})`);
+        await flash(r.status === "approved" ? `Credit limit set to SAR ${sar(amount)}` : `Sent to directors (${r.ref})`);
       }
     });
   } catch (e) { return toState(e); }
