@@ -5,6 +5,8 @@ import { detectFileType } from "@/lib/security";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Parsing several PDF attachments is CPU-heavy; give it headroom so a big email doesn't 504 mid-parse.
+export const maxDuration = 60;
 
 /**
  * Inbound mail webhook. A Power Automate / Zapier flow watching the shared Outlook mailbox POSTs each new
