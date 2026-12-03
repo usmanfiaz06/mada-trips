@@ -763,3 +763,18 @@ export const saleImports = pgTable("sale_imports", {
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("sale_imports_status_idx").on(t.status, t.createdAt)]);
+
+// Ops Agent: a scheduled sweep of the whole operation that flags everything needing attention (overdue
+// collections, over-limit clients, unpaid supplier costs, thin margins, stale imports, unverified closes,
+// supplier refunds due) into one digest, and opens follow-up tasks. Each run is one row.
+export const opsRuns = pgTable("ops_runs", {
+  id: id(),
+  ref: text("ref").notNull().unique(),                 // OPS-1001
+  trigger: text("trigger").notNull().default("manual"), // manual | cron
+  findings: jsonb("findings").notNull().default([]),    // [{ kind, severity, title, detail, linkType, linkId, amount }]
+  stats: jsonb("stats").notNull().default({}),          // { overdue: n, overLimit: n, ... }
+  tasksCreated: integer("tasks_created").notNull().default(0),
+  createdBy: uuid("created_by").references(() => users.id), // null when the cron ran it
+  createdAt: createdAt(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+}, (t) => [index("ops_runs_created_idx").on(t.createdAt)]);
