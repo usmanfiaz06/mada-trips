@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { db } from "@/db";
-import { createImport, type ImportAttachment } from "@/lib/imports";
+import { createImport, tryAutoConfirm, type ImportAttachment } from "@/lib/imports";
 import { detectFileType } from "@/lib/security";
 
 export const runtime = "nodejs";
@@ -87,7 +87,9 @@ export async function POST(req: Request) {
 
   try {
     const imp = await db.transaction(async (tx) => createImport(tx, { source: "email", attachments, text: body, subject, fromEmail, fromName }));
-    return Response.json({ ok: true, ref: imp.ref, id: imp.id });
+    // If auto-confirm is on and the booking is clean, it becomes a sale immediately — zero clicks.
+    const auto = await tryAutoConfirm(imp.id);
+    return Response.json({ ok: true, ref: imp.ref, id: imp.id, autoConfirmed: auto.confirmed, bookingId: auto.bookingId ?? null });
   } catch (e) {
     return Response.json({ ok: false, error: e instanceof Error ? e.message : "failed" }, { status: 500 });
   }

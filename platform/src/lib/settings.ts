@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   refundApprovals: 1,
   saleEditMarginLimit: 500_00,      // SAR 500: a manager may correct an issued sale outright if it moves the margin by less than this; a bigger change needs a director's approval
   supplierRefundDays: 7,            // a pending supplier refund gets a follow-up reminder this many days out
+  autoConfirmImports: 0,            // 1 = the ops agent auto-confirms a clean import (matched client, sane margin, known sender, no duplicate PNR) into a sale with no human click; 0 = every import waits for review
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 

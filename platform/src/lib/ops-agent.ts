@@ -8,6 +8,7 @@ import { riyadhDate } from "./dates";
 import { getSettings } from "./settings";
 import { receivables, payables, collections } from "./finance";
 import { pendingSupplierRefunds } from "./refunds";
+import { tryAutoConfirm } from "./imports";
 
 export type OpsSeverity = "urgent" | "warn" | "info";
 export type OpsFinding = { kind: string; severity: OpsSeverity; title: string; detail: string; linkType?: string; linkId?: string; amount?: number };
@@ -104,11 +105,23 @@ async function ensureOverdueTasks(tx: Tx, actorId: string | null): Promise<numbe
   return created;
 }
 
-/** Run the full sweep: build the digest, open follow-up tasks, and record the run. */
+/** Catch-up pass: auto-confirm any clean imports still pending (honours the autoConfirmImports setting). */
+async function autoConfirmPending(): Promise<number> {
+  const s = await getSettings(db);
+  if (!s.autoConfirmImports) return 0;
+  const pending = await db.select({ id: schema.saleImports.id }).from(schema.saleImports).where(eq(schema.saleImports.status, "pending")).limit(200);
+  let n = 0;
+  for (const p of pending) { const r = await tryAutoConfirm(p.id); if (r.confirmed) n++; }
+  return n;
+}
+
+/** Run the full sweep: auto-confirm clean imports, build the digest, open follow-up tasks, record the run. */
 export async function runOpsAgent(opts: { trigger: "manual" | "cron"; actorId?: string | null }): Promise<OpsRun> {
+  const autoConfirmed = await autoConfirmPending();
   const findings = await buildFindings(db);
   const stats: Record<string, number> = {};
   for (const f of findings) stats[f.kind] = (stats[f.kind] ?? 0) + 1;
+  if (autoConfirmed) stats.auto_confirmed = autoConfirmed;
   return db.transaction(async (tx) => {
     const tasksCreated = await ensureOverdueTasks(tx, opts.actorId ?? null);
     const ref = await nextRef(tx, "OPS");
@@ -116,7 +129,7 @@ export async function runOpsAgent(opts: { trigger: "manual" | "cron"; actorId?: 
       ref, trigger: opts.trigger, findings, stats, tasksCreated, createdBy: opts.actorId ?? null, finishedAt: new Date(),
     }).returning();
     await audit(tx, { actorId: opts.actorId ?? null, action: "ops.run", entityType: "ops", entityId: run.id, entityRef: ref,
-      summary: `Ops sweep ${ref} (${opts.trigger}): ${findings.length} findings across ${Object.keys(stats).length} areas, ${tasksCreated} task${tasksCreated === 1 ? "" : "s"} opened` });
+      summary: `Ops sweep ${ref} (${opts.trigger}): ${autoConfirmed} import${autoConfirmed === 1 ? "" : "s"} auto-confirmed, ${findings.length} findings, ${tasksCreated} task${tasksCreated === 1 ? "" : "s"} opened` });
     return run;
   });
 }

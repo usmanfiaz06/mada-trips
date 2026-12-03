@@ -7,7 +7,7 @@ import { toHalalas } from "@/lib/money";
 import { isUuid, isIsoDate, detectFileType } from "@/lib/security";
 import { isValidAccount } from "@/lib/accounts";
 import { flash, optStr, str, toState, type ActionState } from "@/lib/actions";
-import { createImport, confirmImport, dismissImport, type ImportAttachment } from "@/lib/imports";
+import { createImport, confirmImport, dismissImport, tryAutoConfirm, type ImportAttachment } from "@/lib/imports";
 
 /** Capture a booking by pasting the confirmation text and/or attaching the carrier PDF, straight into the inbox. */
 export async function captureImport(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -25,13 +25,15 @@ export async function captureImport(_: ActionState, fd: FormData): Promise<Actio
     attachments.push({ name: file.name?.replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 200) || "upload.pdf", bytes });
   }
   if (!hasFile && text.length < 8) return { error: "Paste the booking details, attach the e-ticket PDF, or both" };
+  let autoBookingId: string | undefined;
   try {
-    await db.transaction(async (tx) => {
-      await createImport(tx, { source: "upload", attachments, text: text || null, createdBy: u.id });
-    });
-    await flash("Added to the import inbox");
+    const imp = await db.transaction(async (tx) => createImport(tx, { source: "upload", attachments, text: text || null, createdBy: u.id }));
+    const auto = await tryAutoConfirm(imp.id);
+    autoBookingId = auto.bookingId;
+    await flash(auto.confirmed ? "Clean booking — confirmed into a sale automatically" : "Added to the import inbox");
   } catch (e) { return toState(e); }
   revalidatePath("/adminwork", "layout");
+  if (autoBookingId) redirect(`/adminwork/sales/${autoBookingId}`);
   return { ok: "Added to the import inbox" };
 }
 

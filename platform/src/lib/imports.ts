@@ -1,10 +1,11 @@
 import "server-only";
-import { and, desc, eq, ilike } from "drizzle-orm";
+import { and, desc, eq, ilike, notInArray } from "drizzle-orm";
 import { db, schema, type Tx } from "@/db";
 import { audit } from "./audit";
 import { nextRef } from "./refs";
 import { sar } from "./money";
-import { riyadhDate } from "./dates";
+import { riyadhDate, addDays } from "./dates";
+import { getSettings } from "./settings";
 import { parseAirlineTicket, sniffItinerary, pdfTextOf, type ParsedItinerary, type LooseItinerary } from "./ticket-import";
 import { recordSupplierPayment } from "./suppliers";
 
@@ -43,7 +44,7 @@ export function parseImportCode(text: string): { cost: number | null; sell: numb
   ]);
   // Supplier: "from <name>" or "supplier: <name>", stopping before a price word / number, then normalised.
   let supplier: string | null = null;
-  const stop = `(?=\\s+(?:at|for|purchas|bought|buy|sold|sell|selling|net|cost|price|@)\\b|\\s*[,;.\\-]|\\s*\\d|$)`;
+  const stop = `(?=\\s+(?:at|for|purchas|bought|buy|sold|sell|selling|net|cost|price|pnr|ticket|ref|booking|@)\\b|\\s*[,;.\\-]|\\s*[\\r\\n]|\\s*\\d|$)`;
   const fm = t.match(new RegExp(`\\b(?:from|supplier|via|thru|through)\\s*[:=]?\\s*([A-Za-z][A-Za-z .&'-]{1,30}?)${stop}`, "i"));
   if (fm) supplier = fm[1].trim().replace(/\s+/g, " ");
   if (supplier) { const k = KNOWN_SUPPLIERS.find((s) => supplier!.toLowerCase().includes(s.toLowerCase()) || s.toLowerCase().includes(supplier!.toLowerCase())); if (k) supplier = k === "Akbar Travels" ? "Akbar Travel" : k; }
@@ -198,7 +199,7 @@ export async function confirmImport(tx: Tx, id: string, v: ConfirmInput, actorId
     details: (imp.details as Record<string, unknown>) ?? null, supplier: v.supplier || null, pnr: v.pnr?.toUpperCase() || null,
     travelDate: v.travelDate || imp.travelDate || null, commissionBps: 0, supplierReviewed: true,
     netCost: v.netCost, sellPrice: v.sellPrice, status: v.issueNow ? "issued" : "pending_issue",
-    onCredit: unpaid > 0, dueDate: unpaid > 0 ? riyadhDate() : null, businessDate: bdate, preparedBy: actorId, soldBy: v.soldBy || actorId,
+    onCredit: unpaid > 0, dueDate: unpaid > 0 ? addDays(bdate, client.paymentTermsDays || 14) : null, businessDate: bdate, preparedBy: actorId, soldBy: v.soldBy || actorId,
     ticketNumbers: v.ticketNumbers || imp.ticketNumbers || null, issuedBy: v.issueNow ? actorId : null, issuedAt: v.issueNow ? new Date() : null,
   }).returning();
   await audit(tx, { actorId, action: "booking.created", entityType: "booking", entityId: b.id, entityRef: ref,
@@ -214,4 +215,49 @@ export async function confirmImport(tx: Tx, id: string, v: ConfirmInput, actorId
   await tx.update(schema.saleImports).set({ status: "confirmed", bookingId: b.id, matchedClientId: client.id, netCost: v.netCost, sellPrice: v.sellPrice, updatedAt: new Date() }).where(eq(schema.saleImports.id, id));
   await audit(tx, { actorId, action: "import.confirmed", entityType: "import", entityId: id, entityRef: imp.ref, summary: `Import ${imp.ref} confirmed into ${ref}` });
   return b;
+}
+
+type SaleImport = typeof schema.saleImports.$inferSelect;
+
+/** Does this pending import have everything needed to become a correct sale with no human review? */
+export async function qualifiesForAuto(q: Tx | typeof db, imp: SaleImport): Promise<{ ok: boolean; reason?: string }> {
+  if (imp.status !== "pending") return { ok: false, reason: "not pending" };
+  if (!imp.matchedClientId) return { ok: false, reason: "client not matched" };
+  if (!imp.createdBy) return { ok: false, reason: "sender not a known agent" };
+  if (imp.sellPrice == null || Number(imp.sellPrice) <= 0) return { ok: false, reason: "no selling price" };
+  if (imp.netCost == null || Number(imp.netCost) < 0) return { ok: false, reason: "no net cost" };
+  if (Number(imp.sellPrice) < Number(imp.netCost)) return { ok: false, reason: "negative margin" };
+  if (imp.pnr) {
+    const [dup] = await q.select({ id: schema.bookings.id }).from(schema.bookings)
+      .where(and(eq(schema.bookings.pnr, imp.pnr.toUpperCase()), notInArray(schema.bookings.status, ["void", "refunded"]))).limit(1);
+    if (dup) return { ok: false, reason: "duplicate PNR" };
+  }
+  return { ok: true };
+}
+
+/**
+ * Best-effort auto-confirm of one import into a sale — used both the moment an import arrives and by the ops
+ * sweep. It never throws into the caller: if the setting is off, the import doesn't qualify, or confirming
+ * fails for any reason, the import simply stays pending for a human. `force` bypasses the setting check.
+ * Auto-confirmed sales book on credit with the supplier left unpaid — no money is moved without review.
+ */
+export async function tryAutoConfirm(importId: string, opts: { force?: boolean } = {}): Promise<{ confirmed: boolean; bookingId?: string; reason?: string }> {
+  try {
+    const imp = await importById(db, importId);
+    if (!imp) return { confirmed: false, reason: "not found" };
+    if (!opts.force) { const s = await getSettings(db); if (!s.autoConfirmImports) return { confirmed: false, reason: "auto-confirm off" }; }
+    const q = await qualifiesForAuto(db, imp);
+    if (!q.ok) return { confirmed: false, reason: q.reason };
+    const actor = imp.createdBy as string;
+    const b = await db.transaction((tx) => confirmImport(tx, imp.id, {
+      clientId: imp.matchedClientId as string, serviceType: imp.serviceType || "flight",
+      sellPrice: Number(imp.sellPrice), netCost: Number(imp.netCost ?? 0),
+      supplier: imp.supplier, pnr: imp.pnr, ticketNumbers: imp.ticketNumbers, description: imp.description, travelDate: imp.travelDate,
+      soldBy: actor, paidNow: 0, paymentMethod: "transfer", paymentAccount: "", issueNow: true,
+      supplierPay: "unpaid", supplierAccount: null, supplierPortalId: null,
+    }, actor));
+    return { confirmed: true, bookingId: b.id };
+  } catch (e) {
+    return { confirmed: false, reason: e instanceof Error ? e.message : "failed" };
+  }
 }
