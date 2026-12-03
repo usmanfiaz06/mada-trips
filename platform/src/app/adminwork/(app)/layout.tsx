@@ -11,6 +11,11 @@ import { CloseClock, LocaleSwitch, ThemeToggle } from "@/components/client";
 import { NotificationBell, DueToasts } from "@/components/notify";
 import { logout } from "../login/actions";
 
+// Give a cold render room to finish instead of returning a 504 under a burst of concurrent tabs. The real
+// cure for cold-start storms is Vercel Fluid Compute (one warm instance serves many requests); this is the
+// safety net around it. (Pro allows up to 300s; 30s is plenty for any page here.)
+export const maxDuration = 30;
+
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUser();
   const t = await getT();
