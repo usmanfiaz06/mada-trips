@@ -19,6 +19,7 @@ import { Journey, type JourneyStep } from "@/components/journey";
 import { Attachments, Timeline } from "@/components/record";
 import { issueBooking, paySupplier, requestVoid, resubmitBooking, returnBooking, reviewFlightSettlement, supplierRefundReceived } from "../actions";
 import { CorrectSaleForm } from "./correct-sale";
+import { SupplierCostEdit } from "./supplier-cost-edit";
 import { PayForm } from "./pay-form";
 import { PaymentEdit } from "./payment-edit";
 import { RefundForm } from "./refund-form";
@@ -349,6 +350,12 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                     </div>
                   ) : <p className="text-[12.5px] text-ink-4">{t("Finance will settle this with the supplier.")}</p>}
                 </>
+              )}
+              {!b.viaBsp && !b.supplierPaid && supplierPay?.sp.status !== "pending_approval" && b.supplierPayDue && (
+                <p className="mt-2 flex items-center gap-2 text-[12.5px] text-ink-3"><Clock className="size-3.5" />{t("Planned to pay on {d}", { d: b.supplierPayDue })}</p>
+              )}
+              {!b.viaBsp && can(u, "finance.reconcile") && (
+                <SupplierCostEdit id={b.id} supplier={b.supplier ?? ""} paidOrPending={b.supplierPaid || supplierPay?.sp.status === "pending_approval"} canReverse={u.isDirector} payDue={b.supplierPayDue ?? ""} />
               )}
             </Card>
           )}

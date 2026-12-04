@@ -38,8 +38,10 @@ export async function buildFindings(q: typeof db | Tx = db): Promise<OpsFinding[
   // 3. Supplier costs we still owe (older ones first).
   const pay = await payables(q);
   for (const p of pay.slice(0, CAP)) {
-    const overdue = p.business_date < today;
-    out.push({ kind: "supplier_unpaid", severity: p.pending ? "info" : overdue ? "warn" : "info", title: `Supplier unpaid · ${p.supplier}`, detail: `${p.ref} (${p.client}): SAR ${sar(p.net_cost)}${p.pending ? " — a payment is awaiting approval" : ""}`, linkType: "booking", linkId: p.id, amount: p.net_cost });
+    const planOverdue = !!p.pay_due && p.pay_due < today;
+    const sev: OpsSeverity = p.pending ? "info" : planOverdue ? "urgent" : p.pay_due ? "info" : "warn";
+    const when = p.pay_due ? (planOverdue ? ` — planned ${p.pay_due}, now overdue` : ` — planned ${p.pay_due}`) : "";
+    out.push({ kind: "supplier_unpaid", severity: sev, title: `Supplier unpaid · ${p.supplier}`, detail: `${p.ref} (${p.client}): SAR ${sar(p.net_cost)}${p.pending ? " — a payment is awaiting approval" : when}`, linkType: "booking", linkId: p.id, amount: p.net_cost });
   }
 
   // 4. Thin or negative margins on recently issued sales (last 14 days).

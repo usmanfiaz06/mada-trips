@@ -139,8 +139,8 @@ export async function clientExposure(q: Q, clientId: string) {
 
 /** Supplier costs the company still owes: bookings whose supplier hasn't been paid. "Money we owe." */
 export async function payables(q: Q = db) {
-  const rows = await q.execute<{ id: string; ref: string; supplier: string | null; net_cost: number; status: string; client: string; business_date: string; pending: boolean }>(sql`
-    SELECT b.id, b.ref, b.supplier, b.net_cost::bigint, b.status, c.name AS client, b.business_date,
+  const rows = await q.execute<{ id: string; ref: string; supplier: string | null; net_cost: number; status: string; client: string; business_date: string; pending: boolean; pay_due: string | null }>(sql`
+    SELECT b.id, b.ref, b.supplier, b.net_cost::bigint, b.status, c.name AS client, b.business_date, b.supplier_pay_due::text AS pay_due,
       EXISTS (SELECT 1 FROM supplier_payments sp WHERE sp.booking_id = b.id AND sp.status = 'pending_approval') AS pending
     FROM bookings b JOIN clients c ON c.id = b.client_id
     WHERE b.net_cost > 0 AND b.supplier_paid = false AND b.via_bsp = false AND b.status NOT IN ('void','refunded','draft')

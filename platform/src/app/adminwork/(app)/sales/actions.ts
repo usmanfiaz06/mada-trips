@@ -20,7 +20,7 @@ import { validateItinerary, fullRoute } from "@/lib/itinerary";
 import { cleanDetails, cleanTravellers, describeService, type Traveller } from "@/lib/services";
 import { riyadhDate } from "@/lib/dates";
 import { accountNames, isValidAccount, primaryAccountKey } from "@/lib/accounts";
-import { recordSupplierPayment } from "@/lib/suppliers";
+import { recordSupplierPayment, unpaySupplier } from "@/lib/suppliers";
 
 const money = z.string().transform((v, ctx) => {
   try { return toHalalas(v); } catch { ctx.addIssue({ code: "custom", message: "Enter a valid amount" }); return z.NEVER; }
@@ -589,6 +589,58 @@ export async function reviewFlightSettlement(_: ActionState, fd: FormData): Prom
         summary: viaBsp ? `Confirmed ${b.ref} is bought through IATA (BSP)` : `Moved ${b.ref} off IATA — ${b.supplier ?? "supplier"} cost to settle directly` });
     });
     await flash(choice === "bsp" ? "Confirmed — stays in the IATA closing" : "Moved to a direct supplier cost");
+  } catch (e) { return toState(e); }
+  revalidatePath("/adminwork", "layout");
+  redirect(`/adminwork/sales/${id}`);
+}
+
+/** Director/finance: change the supplier, revert a payment to "not paid", and/or schedule "pay in N days". */
+export async function editSupplierCost(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  if (!can(u, "finance.reconcile")) return { error: "You can't edit the supplier cost" };
+  const id = str(fd, "id");
+  try {
+    await loadScopedBooking(u, id);
+    await db.transaction(async (tx) => {
+      const [b] = await tx.select().from(schema.bookings).where(eq(schema.bookings.id, id)).for("update");
+      if (!b) throw new Error("Sale not found");
+      if (b.netCost <= 0) throw new Error("This sale has no supplier cost to edit");
+      if (b.viaBsp) throw new Error("A BSP ticket is settled through the IATA closing, not here");
+
+      // 1. Supplier name — keep a live payment's label in sync.
+      const newSup = optStr(fd, "supplierName")?.slice(0, 100) ?? null;
+      if (newSup !== b.supplier) {
+        await tx.update(schema.bookings).set({ supplier: newSup, updatedAt: new Date() }).where(eq(schema.bookings.id, id));
+        await tx.update(schema.supplierPayments).set({ supplier: newSup ?? "—" }).where(and(eq(schema.supplierPayments.bookingId, id), inArray(schema.supplierPayments.status, ["settled", "pending_approval"])));
+        await audit(tx, { actorId: u.id, action: "booking.corrected", entityType: "booking", entityId: id, entityRef: b.ref, summary: `Changed supplier on ${b.ref}: ${b.supplier ?? "—"} → ${newSup ?? "—"}`, changes: { supplier: { from: b.supplier, to: newSup } } });
+      }
+
+      // 2. Revert a recorded payment to "not paid" (director only; restores bank/portal/partner).
+      const [openSp] = await tx.select().from(schema.supplierPayments).where(and(eq(schema.supplierPayments.bookingId, id), inArray(schema.supplierPayments.status, ["settled", "pending_approval"])));
+      const wasPaidOrPending = b.supplierPaid || !!openSp;
+      const markUnpaid = str(fd, "markUnpaid") === "1";
+      if (markUnpaid && wasPaidOrPending) {
+        if (!u.isDirector) throw new Error("Only a director can mark a paid supplier cost as unpaid");
+        const [fresh] = await tx.select().from(schema.bookings).where(eq(schema.bookings.id, id)).for("update");
+        await unpaySupplier(tx, fresh, u.id);
+      }
+
+      // 3. "Pay in N days" schedule — only meaningful while unpaid.
+      const nowUnpaid = (markUnpaid && wasPaidOrPending) || !wasPaidOrPending;
+      if (nowUnpaid) {
+        const days = Number(str(fd, "payInDays"));
+        let due: string | null | undefined;
+        if (str(fd, "clearSchedule") === "1") due = null;
+        else if (Number.isFinite(days) && days > 0) due = addDays(riyadhDate(), Math.min(Math.round(days), 365));
+        if (due !== undefined && due !== b.supplierPayDue) {
+          await tx.update(schema.bookings).set({ supplierPayDue: due, updatedAt: new Date() }).where(eq(schema.bookings.id, id));
+          await audit(tx, { actorId: u.id, action: "supplier.scheduled", entityType: "booking", entityId: id, entityRef: b.ref, summary: due ? `Scheduled supplier payment on ${b.ref} for ${due}` : `Cleared the supplier payment schedule on ${b.ref}` });
+        }
+      } else if (b.supplierPayDue) {
+        await tx.update(schema.bookings).set({ supplierPayDue: null }).where(eq(schema.bookings.id, id));
+      }
+    });
+    await flash("Supplier cost updated");
   } catch (e) { return toState(e); }
   revalidatePath("/adminwork", "layout");
   redirect(`/adminwork/sales/${id}`);

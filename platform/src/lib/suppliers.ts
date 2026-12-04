@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { schema, type Tx } from "@/db";
 import { audit } from "./audit";
 import { createApproval } from "./approvals";
@@ -9,6 +9,29 @@ import { sar } from "./money";
 import { riyadhDate } from "./dates";
 
 type Booking = typeof schema.bookings.$inferSelect;
+
+/**
+ * Reverse a booking's recorded supplier payment, back to "not paid yet". Cancelling the supplier_payments
+ * row restores the bank balance (bank costs count only settled rows) and the portal headroom (portal usage
+ * counts only non-cancelled rows); a partner-fronted cost also had a ledger entry, which is removed; and a
+ * payment still waiting for approval has its approval cancelled. Leaves the booking unpaid.
+ */
+export async function unpaySupplier(tx: Tx, b: Booking, actorId: string) {
+  const [sp] = await tx.select().from(schema.supplierPayments)
+    .where(and(eq(schema.supplierPayments.bookingId, b.id), inArray(schema.supplierPayments.status, ["settled", "pending_approval"])));
+  if (sp) {
+    if (sp.status === "pending_approval" && sp.approvalId) {
+      await tx.update(schema.approvalRequests).set({ status: "cancelled", decidedAt: new Date() }).where(eq(schema.approvalRequests.id, sp.approvalId));
+    }
+    if (sp.source === "partner" && sp.status === "settled") {
+      await tx.delete(schema.ledgerEntries).where(and(eq(schema.ledgerEntries.sourceType, "supplier"), eq(schema.ledgerEntries.sourceId, b.id), eq(schema.ledgerEntries.type, "expense")));
+    }
+    await tx.update(schema.supplierPayments).set({ status: "cancelled" }).where(eq(schema.supplierPayments.id, sp.id));
+  }
+  await tx.update(schema.bookings).set({ supplierPaid: false, updatedAt: new Date() }).where(eq(schema.bookings.id, b.id));
+  await audit(tx, { actorId, action: "supplier.unpaid", entityType: "booking", entityId: b.id, entityRef: b.ref,
+    summary: `Reversed the supplier payment on ${b.ref}${sp ? ` (SAR ${sar(sp.amount)} via ${sp.source})` : ""} — now not paid` });
+}
 
 /**
  * Record how a booking's supplier cost is being settled.

@@ -146,6 +146,7 @@ export const bookings = pgTable("bookings", {
   netCost: money("net_cost").notNull(),
   // Whether the supplier's cost has been settled. Until then the booking sits in "money we owe".
   supplierPaid: boolean("supplier_paid").notNull().default(false),
+  supplierPayDue: date("supplier_pay_due"),             // when we plan to pay the supplier (unpaid costs only); drives the ops agent
   // A director has confirmed how this flight was bought (IATA/BSP vs direct). New sales set this on
   // creation; older tickets default to false so they can be reviewed once and routed correctly.
   supplierReviewed: boolean("supplier_reviewed").notNull().default(false),
