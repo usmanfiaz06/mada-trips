@@ -6,14 +6,39 @@ import { toHalalas } from "@/lib/money";
 import { str, optStr, toState, type ActionState } from "@/lib/actions";
 import { isUuid } from "@/lib/security";
 import { addPortal, updatePortal, recordFund, recordAdjustment } from "@/lib/portals";
+import { settlePortalCycle } from "@/lib/suppliers";
+
+const settlementOf = (fd: FormData): "credit" | "cycle" => (str(fd, "settlement") === "cycle" ? "cycle" : "credit");
 
 export async function addPortalAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const u = await requirePerm("portals.manage");
   try {
-    await db.transaction((tx) => addPortal(tx, { name: str(fd, "name"), creditLimit: toHalalas(str(fd, "creditLimit") || "0"), notes: optStr(fd, "notes"), createdBy: u.id }));
+    await db.transaction((tx) => addPortal(tx, { name: str(fd, "name"), creditLimit: toHalalas(str(fd, "creditLimit") || "0"), notes: optStr(fd, "notes"), settlement: settlementOf(fd), cycleDay: Number(str(fd, "cycleDay")) || 1, createdBy: u.id }));
   } catch (e) { return toState(e); }
   revalidatePath("/adminwork", "layout");
   return { ok: "Portal added" };
+}
+
+export async function setSettlementAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requirePerm("portals.manage");
+  const id = str(fd, "id");
+  if (!isUuid(id)) return { error: "Portal not found" };
+  try {
+    await db.transaction((tx) => updatePortal(tx, id, { settlement: settlementOf(fd), cycleDay: Number(str(fd, "cycleDay")) || 1 }, u.id));
+  } catch (e) { return toState(e); }
+  revalidatePath("/adminwork", "layout");
+  return { ok: "Settlement updated" };
+}
+
+export async function settleCycleAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requirePerm("portals.manage");
+  const id = str(fd, "portalId");
+  if (!isUuid(id)) return { error: "Choose a portal" };
+  try {
+    const r = await db.transaction((tx) => settlePortalCycle(tx, id, str(fd, "account") || "retail", u.id));
+    revalidatePath("/adminwork", "layout");
+    return { ok: `Paid ${r.count} booking${r.count === 1 ? "" : "s"}` };
+  } catch (e) { return toState(e); }
 }
 
 export async function editPortalAction(_: ActionState, fd: FormData): Promise<ActionState> {

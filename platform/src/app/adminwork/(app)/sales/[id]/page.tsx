@@ -17,7 +17,7 @@ import { Badge, Card, CardHead, InkCard, KV, Money, Table, Td, Th, cx } from "@/
 import { ActionForm, SubmitButton } from "@/components/client";
 import { Journey, type JourneyStep } from "@/components/journey";
 import { Attachments, Timeline } from "@/components/record";
-import { issueBooking, paySupplier, requestVoid, resubmitBooking, returnBooking, reviewFlightSettlement, supplierRefundReceived } from "../actions";
+import { issueBooking, paySupplier, addSupplierToCycle, requestVoid, resubmitBooking, returnBooking, reviewFlightSettlement, supplierRefundReceived } from "../actions";
 import { CorrectSaleForm } from "./correct-sale";
 import { SupplierCostEdit } from "./supplier-cost-edit";
 import { PayForm } from "./pay-form";
@@ -51,6 +51,8 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
   const [supplierPay] = await db.select({ sp: schema.supplierPayments, partner: schema.partners.name, portal: schema.portals.name }).from(schema.supplierPayments).leftJoin(schema.partners, eq(schema.partners.id, schema.supplierPayments.partnerId)).leftJoin(schema.portals, eq(schema.portals.id, schema.supplierPayments.portalId)).where(eq(schema.supplierPayments.bookingId, id)).orderBy(desc(schema.supplierPayments.createdAt)).limit(1);
   const partnerList = can(u, "finance.reconcile") ? await db.select({ id: schema.partners.id, name: schema.partners.name }).from(schema.partners).orderBy(schema.partners.sort) : [];
   const portalList = can(u, "finance.reconcile") ? (await portalBalances()).filter((p) => p.active) : [];
+  const cyclePortal = b.cyclePortalId ? portalList.find((p) => p.id === b.cyclePortalId) : undefined;
+  const cyclePortalsList = portalList.filter((p) => p.settlement === "cycle");
   const staff = await db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(eq(schema.users.active, true)).orderBy(schema.users.name);
   const clientOpts = can(u, "sales.edit") ? await db.select({ id: schema.clients.id, name: schema.clients.name }).from(schema.clients).orderBy(schema.clients.name).limit(1000) : [];
   const who = (uid: string | null) => people.find((p) => p.id === uid)?.name ?? "—";
@@ -318,11 +320,21 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                 <p className="flex items-center gap-2 text-[13.5px] text-warn"><Clock className="size-4" />{supplierPay.sp.source === "portal"
                   ? t("Booked through {name} — waiting for a director to approve", { name: supplierPay.portal ?? "—" })
                   : t("{name} paid it — waiting for the other directors to approve", { name: supplierPay.partner ?? "—" })}</p>
+              ) : b.cyclePortalId ? (
+                <p className="flex items-center gap-2 text-[13.5px] text-ink-2"><Clock className="size-4 text-ink-3" />{t("On the {name} weekly cycle — pays {date}", { name: cyclePortal?.name ?? t("portal"), date: b.supplierPayDue ?? "—" })}</p>
               ) : (
                 <>
                   <p className="mb-3 text-[13.5px] text-ink-3">{t("Not paid yet — in “Money we owe”.")}</p>
                   {can(u, "finance.reconcile") ? (
                     <div className="grid gap-3 sm:grid-cols-2">
+                      {cyclePortalsList.length > 0 && (
+                        <ActionForm action={addSupplierToCycle} className="flex flex-col gap-2 rounded-2xl bg-brand/5 p-3 ring-1 ring-brand/20 sm:col-span-2">
+                          <input type="hidden" name="id" value={b.id} />
+                          <span className="text-[12.5px] text-ink-2">{t("Put on a weekly cycle (pay on the cycle day, e.g. iTrip Monday)")}</span>
+                          <select name="portalId" className="field h-10">{cyclePortalsList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+                          <SubmitButton variant="outline" size="sm">{t("Add to cycle")}</SubmitButton>
+                        </ActionForm>
+                      )}
                       <ActionForm action={paySupplier} className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-3 ring-1 ring-line">
                         <input type="hidden" name="id" value={b.id} /><input type="hidden" name="source" value="bank" />
                         <span className="text-[12.5px] text-ink-2">{t("Pay from a company bank")}</span>
