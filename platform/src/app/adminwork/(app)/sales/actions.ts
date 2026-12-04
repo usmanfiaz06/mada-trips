@@ -20,7 +20,8 @@ import { validateItinerary, fullRoute } from "@/lib/itinerary";
 import { cleanDetails, cleanTravellers, describeService, type Traveller } from "@/lib/services";
 import { riyadhDate } from "@/lib/dates";
 import { accountNames, isValidAccount, primaryAccountKey } from "@/lib/accounts";
-import { recordSupplierPayment, unpaySupplier } from "@/lib/suppliers";
+import { recordSupplierPayment, unpaySupplier, putOnCycle } from "@/lib/suppliers";
+import { portalById } from "@/lib/portals";
 
 const money = z.string().transform((v, ctx) => {
   try { return toHalalas(v); } catch { ctx.addIssue({ code: "custom", message: "Enter a valid amount" }); return z.NEVER; }
@@ -193,7 +194,14 @@ export async function createSale(_: ActionState, fd: FormData): Promise<ActionSt
       const viaBsp = v.serviceType === "flight" && v.viaBsp === "1";
       if (!viaBsp && v.supplierPay !== "unpaid" && v.netCost > 0) {
         if (v.supplierPay === "partner" && !u.partnerId) throw new Error("Only a partner can record a partner-paid supplier cost");
-        await recordSupplierPayment(tx, b, { source: v.supplierPay, account: v.supplierAccount, partnerId: v.supplierPartnerId || null, portalId: v.supplierPortalId || null, recordedBy: u.id, forceApproval: str(fd, "sendForApproval") === "on" });
+        // A portal that settles on a weekly cycle (iTrip) doesn't draw its credit line by default — the cost
+        // goes on the cycle, unless the agent explicitly chose to draw credit.
+        const portal = v.supplierPay === "portal" && v.supplierPortalId ? await portalById(tx, v.supplierPortalId) : null;
+        if (portal && portal.settlement === "cycle" && str(fd, "drawCredit") !== "1") {
+          await putOnCycle(tx, b, portal.id, u.id);
+        } else {
+          await recordSupplierPayment(tx, b, { source: v.supplierPay, account: v.supplierAccount, partnerId: v.supplierPartnerId || null, portalId: v.supplierPortalId || null, recordedBy: u.id, forceApproval: str(fd, "sendForApproval") === "on" });
+        }
       }
 
       if (needsCredit) {
@@ -641,6 +649,25 @@ export async function editSupplierCost(_: ActionState, fd: FormData): Promise<Ac
       }
     });
     await flash("Supplier cost updated");
+  } catch (e) { return toState(e); }
+  revalidatePath("/adminwork", "layout");
+  redirect(`/adminwork/sales/${id}`);
+}
+
+/** Put a booking's supplier cost on a portal's weekly cycle (iTrip) instead of paying/drawing credit now. */
+export async function addSupplierToCycle(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requireUser();
+  if (!can(u, "finance.reconcile")) return { error: "You can't record supplier costs" };
+  const id = str(fd, "id"), portalId = str(fd, "portalId");
+  if (!isUuid(portalId)) return { error: "Choose which portal" };
+  try {
+    await loadScopedBooking(u, id);
+    await db.transaction(async (tx) => {
+      const [b] = await tx.select().from(schema.bookings).where(eq(schema.bookings.id, id)).for("update");
+      if (!b) throw new Error("Sale not found");
+      await putOnCycle(tx, b, portalId, u.id);
+    });
+    await flash("Added to the portal's weekly cycle");
   } catch (e) { return toState(e); }
   revalidatePath("/adminwork", "layout");
   redirect(`/adminwork/sales/${id}`);

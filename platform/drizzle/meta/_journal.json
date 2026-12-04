@@ -239,6 +239,13 @@
       "when": 1790851571234,
       "tag": "0033_supplier_pay_due",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1790851572234,
+      "tag": "0034_portal_cycle",
+      "breakpoints": true
     }
   ]
 }

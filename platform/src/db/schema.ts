@@ -147,6 +147,7 @@ export const bookings = pgTable("bookings", {
   // Whether the supplier's cost has been settled. Until then the booking sits in "money we owe".
   supplierPaid: boolean("supplier_paid").notNull().default(false),
   supplierPayDue: date("supplier_pay_due"),             // when we plan to pay the supplier (unpaid costs only); drives the ops agent
+  cyclePortalId: uuid("cycle_portal_id").references((): AnyPgColumn => portals.id), // unpaid cost sitting on this B2B portal's weekly cycle (e.g. iTrip, paid every Monday)
   // A director has confirmed how this flight was bought (IATA/BSP vs direct). New sales set this on
   // creation; older tickets default to false so they can be reviewed once and routed correctly.
   supplierReviewed: boolean("supplier_reviewed").notNull().default(false),
@@ -231,6 +232,8 @@ export const portals = pgTable("portals", {
   id: id(),
   name: text("name").notNull(),
   creditLimit: money("credit_limit").notNull().default(0), // how much credit the platform extends (0 = prepaid only)
+  settlement: text("settlement").notNull().default("credit"), // credit = each sale draws the credit line; cycle = weekly post-paid account settled every cycleDay (iTrip)
+  cycleDay: integer("cycle_day").notNull().default(1),     // 0=Sun … 6=Sat: the weekday the cycle is paid (1 = Monday)
   active: boolean("active").notNull().default(true),
   notes: text("notes"),
   sort: integer("sort").notNull().default(0),

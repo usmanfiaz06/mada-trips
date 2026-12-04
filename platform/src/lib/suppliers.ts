@@ -4,7 +4,7 @@ import { schema, type Tx } from "@/db";
 import { audit } from "./audit";
 import { createApproval } from "./approvals";
 import { accountNameTx, isValidAccount } from "./accounts";
-import { portalById } from "./portals";
+import { portalById, portalCycleDues, nextCycleDate } from "./portals";
 import { sar } from "./money";
 import { riyadhDate } from "./dates";
 
@@ -98,4 +98,40 @@ export async function finalizeSupplierPayment(tx: Tx, req: Req, ok: boolean, act
     await tx.insert(schema.ledgerEntries).values({ partnerId: sp.partnerId, type: "expense", amount: sp.amount, description: `Supplier cost for ${b?.ref ?? "booking"} · ${sp.supplier}`, sourceType: "supplier", sourceId: sp.bookingId, entryDate: riyadhDate(), createdBy: actorId });
     await audit(tx, { actorId: null, action: "ledger.credited", entityType: "booking", entityId: sp.bookingId, entityRef: b?.ref ?? null, summary: `SAR ${sar(sp.amount)} added to partner ledger: supplier cost for ${b?.ref ?? ""}` });
   }
+}
+
+/**
+ * Put a booking's supplier cost on a portal's weekly cycle (iTrip-style) instead of drawing its credit line.
+ * The cost stays unpaid and owed to the portal, due on the next cycle day; it's settled later in a batch.
+ */
+export async function putOnCycle(tx: Tx, b: Booking, portalId: string, actorId: string) {
+  if (b.supplierPaid) throw new Error("The supplier is already paid for this booking");
+  if (b.netCost <= 0) throw new Error("This booking has no supplier cost");
+  const [openSp] = await tx.select().from(schema.supplierPayments).where(and(eq(schema.supplierPayments.bookingId, b.id), inArray(schema.supplierPayments.status, ["settled", "pending_approval"])));
+  if (openSp) throw new Error("A supplier payment for this booking is already recorded");
+  const portal = await portalById(tx, portalId);
+  if (!portal || !portal.active) throw new Error("Choose which portal this was booked through");
+  const due = nextCycleDate(portal.cycleDay);
+  await tx.update(schema.bookings).set({ cyclePortalId: portal.id, supplierPayDue: due, supplierReviewed: true, updatedAt: new Date() }).where(eq(schema.bookings.id, b.id));
+  await audit(tx, { actorId, action: "supplier.on_cycle", entityType: "booking", entityId: b.id, entityRef: b.ref,
+    summary: `Added ${b.ref} to the ${portal.name} cycle (SAR ${sar(b.netCost)}) — due ${due}` });
+}
+
+/** Pay a post-paid portal its whole cycle from a company bank: marks every due sale paid and debits the bank. */
+export async function settlePortalCycle(tx: Tx, portalId: string, account: string, actorId: string): Promise<{ count: number; total: number }> {
+  const portal = await portalById(tx, portalId);
+  if (!portal) throw new Error("Portal not found");
+  if (!(await isValidAccount(account))) throw new Error("Choose which bank is paying");
+  const dues = await portalCycleDues(tx, portalId);
+  if (!dues.count) throw new Error(`Nothing is due to ${portal.name} right now`);
+  let count = 0, total = 0;
+  for (const d of dues.bookings) {
+    const [b] = await tx.select().from(schema.bookings).where(eq(schema.bookings.id, d.id)).for("update");
+    if (!b || b.supplierPaid || b.netCost <= 0) continue;
+    await recordSupplierPayment(tx, b, { source: "bank", account, recordedBy: actorId });
+    count++; total += b.netCost;
+  }
+  await audit(tx, { actorId, action: "portal.cycle_paid", entityType: "portal", entityId: portal.id, entityRef: portal.name,
+    summary: `Paid ${portal.name} SAR ${sar(total)} for ${count} booking${count === 1 ? "" : "s"} from ${await accountNameTx(tx, account)}` });
+  return { count, total };
 }

@@ -2,16 +2,18 @@ import { Network, Check, Clock, AlertTriangle } from "lucide-react";
 import { db, schema } from "@/db";
 import { requirePerm } from "@/lib/auth";
 import { getT } from "@/lib/i18n";
-import { portalBalances, portalStatement } from "@/lib/portals";
+import { portalBalances, portalStatement, portalCycleDues, nextCycleDate } from "@/lib/portals";
 import { accountOptions } from "@/lib/accounts";
 import { fmtDate } from "@/lib/dates";
 import { sar } from "@/lib/money";
 import { Badge, Card, CardHead, Field, InkCard, Input, PageHeader, Select, cx } from "@/components/ui";
 import { ActionForm, SubmitButton } from "@/components/client";
 import { ApprovalToggle } from "@/components/approval-toggle";
-import { addPortalAction, depositAction, adjustAction } from "./actions";
+import { addPortalAction, depositAction, adjustAction, settleCycleAction, setSettlementAction } from "./actions";
 
 export const metadata = { title: "B2B portals" };
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 const MOVE_LABEL: Record<string, string> = { fund: "Deposit", usage: "Sale", penalty: "Cancellation fee", adjustment: "Adjustment" };
 
@@ -25,6 +27,9 @@ export default async function PortalsPage() {
     db.select({ id: schema.partners.id, name: schema.partners.name }).from(schema.partners).orderBy(schema.partners.sort),
   ]);
   const statements = await Promise.all(portals.map(async (p) => ({ id: p.id, rows: await portalStatement(db, p.id, 40) })));
+  const cycleDues = await Promise.all(portals.filter((p) => p.settlement === "cycle").map(async (p) => ({ id: p.id, ...(await portalCycleDues(db, p.id)) })));
+  const cyclePortals = portals.filter((p) => p.settlement === "cycle");
+  const dayOpts = WEEKDAYS.map((d, i) => ({ value: String(i), label: t(d) }));
   const portalOpts = portals.map((p) => ({ value: p.id, label: p.name }));
   const total = portals.reduce((s, p) => s + p.balance, 0);
 
@@ -55,6 +60,41 @@ export default async function PortalsPage() {
                 {p.pending > 0 && <p className={cx("mt-2 flex items-center gap-1.5 text-[12px]", i === 0 ? "text-tile-ink-3" : "text-ink-3")}><Clock className="size-3.5" />{t("{v} awaiting approval", { v: sar(p.pending) })}</p>}
                 {overLimit && <p className="mt-2 flex items-center gap-1.5 text-[12px] text-bad"><AlertTriangle className="size-3.5" />{t("Over the credit line by {v}", { v: sar(-p.headroom) })}</p>}
               </Tile>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Weekly cycles (post-paid portals like iTrip) */}
+      {cyclePortals.length > 0 && (
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          {cyclePortals.map((p) => {
+            const d = cycleDues.find((c) => c.id === p.id) ?? { total: 0, count: 0, bookings: [] as { id: string; ref: string; client: string; net_cost: number }[] };
+            const next = nextCycleDate(p.cycleDay);
+            return (
+              <Card key={p.id}>
+                <CardHead title={t("{name} · weekly cycle", { name: p.name })} hint={t("Due {day} {date}", { day: t(WEEKDAYS[p.cycleDay]), date: fmtDate(next, L) })}
+                  action={<Badge tone={d.total > 0 ? "warn" : "ok"}>{d.count} {t("to pay")}</Badge>} />
+                <div className="figure mb-3 text-[34px]" dir="ltr">{sar(d.total)}<span className="figure-unit">SAR</span></div>
+                {d.count > 0 ? (
+                  <>
+                    <ul className="mb-3 max-h-48 overflow-y-auto">
+                      {d.bookings.map((bk) => (
+                        <li key={bk.id} className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[12.5px] hover:bg-surface-2">
+                          <span className="truncate text-ink-2">{bk.ref} · {bk.client}</span>
+                          <span className="num text-ink" dir="ltr">{sar(bk.net_cost)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <ActionForm action={settleCycleAction} className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-3 ring-1 ring-line">
+                      <input type="hidden" name="portalId" value={p.id} />
+                      <span className="text-[12.5px] text-ink-2">{t("Record payment to {name} — from a company bank", { name: p.name })}</span>
+                      <Select name="account" options={accOpts} placeholder={t("Which bank")} />
+                      <SubmitButton size="sm" variant="primary" confirm={t("Pay {v} to {name} for {n} bookings?", { v: sar(d.total), name: p.name, n: d.count })}>{t("Pay {v}", { v: sar(d.total) })}</SubmitButton>
+                    </ActionForm>
+                  </>
+                ) : <p className="text-[13px] text-ink-3">{t("Nothing on this cycle right now.")}</p>}
+              </Card>
             );
           })}
         </div>
@@ -93,6 +133,10 @@ export default async function PortalsPage() {
           <ActionForm action={addPortalAction} resetOnOk className="grid gap-3">
             <Field label={t("Name")}><Input name="name" placeholder={t("e.g. TBO")} /></Field>
             <Field label={t("Credit line (SAR)")}><Input name="creditLimit" defaultValue="0" inputMode="decimal" dir="ltr" /></Field>
+            <Field label={t("Settlement")} hint={t("Credit = each sale draws the line. Weekly = sales go on account and you pay every cycle day (iTrip).")}>
+              <Select name="settlement" defaultValue="credit" options={[{ value: "credit", label: t("Credit / prepaid line") }, { value: "cycle", label: t("Weekly cycle (post-paid)") }]} />
+            </Field>
+            <Field label={t("Cycle day (weekly only)")}><Select name="cycleDay" defaultValue="1" options={dayOpts} /></Field>
             <Field label={t("Notes (optional)")}><Input name="notes" /></Field>
             <SubmitButton size="sm" variant="primary" className="w-full">{t("Add portal")}</SubmitButton>
           </ActionForm>
@@ -106,7 +150,16 @@ export default async function PortalsPage() {
             const rows = statements.find((s) => s.id === p.id)?.rows ?? [];
             return (
               <Card key={p.id} pad={false}>
-                <div className="p-6 pb-3"><CardHead className="mb-0" title={p.name} hint={t("Money in and out of this portal")} /></div>
+                <div className="p-6 pb-3">
+                  <CardHead className="mb-0" title={p.name} hint={t("Money in and out of this portal")}
+                    action={<Badge tone={p.settlement === "cycle" ? "brand" : "neutral"}>{p.settlement === "cycle" ? t("Weekly") : t("Credit")}</Badge>} />
+                  <ActionForm action={setSettlementAction} className="mt-2 flex flex-wrap items-end gap-2">
+                    <input type="hidden" name="id" value={p.id} />
+                    <Select name="settlement" defaultValue={p.settlement} options={[{ value: "credit", label: t("Credit / prepaid") }, { value: "cycle", label: t("Weekly cycle") }]} className="h-9 w-auto text-[12.5px]" />
+                    <Select name="cycleDay" defaultValue={String(p.cycleDay)} options={dayOpts} className="h-9 w-auto text-[12.5px]" />
+                    <SubmitButton size="sm" variant="outline">{t("Set")}</SubmitButton>
+                  </ActionForm>
+                </div>
                 {rows.length === 0 ? <p className="px-6 pb-6 text-[13px] text-ink-3">{t("No movements yet.")}</p> : (
                   <ul className="max-h-[420px] overflow-y-auto px-3 pb-3">
                     {rows.map((m, i) => (

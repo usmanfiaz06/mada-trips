@@ -5,10 +5,30 @@ import { audit } from "./audit";
 import { createApproval } from "./approvals";
 import { accountNameTx, isValidAccount } from "./accounts";
 import { sar } from "./money";
-import { riyadhDate } from "./dates";
+import { riyadhDate, addDays } from "./dates";
 
 type Q = Tx | typeof db;
 type Portal = typeof schema.portals.$inferSelect;
+
+/* ─────────────── Weekly cycle (post-paid portals, e.g. iTrip) ─────────────── */
+
+/** The next date the cycle is paid — the upcoming occurrence of cycleDay (0=Sun…6=Sat), always in the future. */
+export function nextCycleDate(cycleDay: number, fromIso: string = riyadhDate()): string {
+  const cur = new Date(fromIso + "T00:00:00Z").getUTCDay();
+  const delta = ((cycleDay - cur + 7) % 7) || 7;
+  return addDays(fromIso, delta);
+}
+
+/** What's owed to a post-paid portal this cycle: the unpaid sales sitting on its account. */
+export async function portalCycleDues(q: Q, portalId: string) {
+  const rows = await q.execute<{ id: string; ref: string; client: string; net_cost: number; due: string | null; business_date: string }>(sql`
+    SELECT b.id, b.ref, c.name AS client, b.net_cost::bigint, b.supplier_pay_due::text AS due, b.business_date::text
+    FROM bookings b JOIN clients c ON c.id = b.client_id
+    WHERE b.cycle_portal_id = ${portalId} AND b.supplier_paid = false AND b.status NOT IN ('void','refunded','draft')
+    ORDER BY b.business_date ASC`);
+  const bookings = rows.map((r) => ({ ...r, net_cost: Number(r.net_cost) }));
+  return { bookings, total: bookings.reduce((s, r) => s + r.net_cost, 0), count: bookings.length };
+}
 
 /* ─────────────── Balances ─────────────── */
 
@@ -64,17 +84,17 @@ export async function portalStatement(q: Q, portalId: string, limit = 60) {
 
 /* ─────────────── Managing portals ─────────────── */
 
-export async function addPortal(tx: Tx, opts: { name: string; creditLimit: number; notes?: string | null; createdBy: string }) {
+export async function addPortal(tx: Tx, opts: { name: string; creditLimit: number; notes?: string | null; settlement?: "credit" | "cycle"; cycleDay?: number; createdBy: string }) {
   const name = opts.name.trim();
   if (!name) throw new Error("Give the portal a name");
   if (opts.creditLimit < 0) throw new Error("Credit limit can't be negative");
   const [{ n }] = await tx.select({ n: sql<number>`count(*)::int`.mapWith(Number) }).from(schema.portals);
-  const [p] = await tx.insert(schema.portals).values({ name, creditLimit: opts.creditLimit, notes: opts.notes ?? null, sort: n, createdBy: opts.createdBy }).returning();
+  const [p] = await tx.insert(schema.portals).values({ name, creditLimit: opts.creditLimit, notes: opts.notes ?? null, settlement: opts.settlement ?? "credit", cycleDay: opts.cycleDay ?? 1, sort: n, createdBy: opts.createdBy }).returning();
   await audit(tx, { actorId: opts.createdBy, action: "portal.added", entityType: "portal", entityId: p.id, entityRef: name, summary: `Added B2B portal ${name}${opts.creditLimit > 0 ? ` with a SAR ${sar(opts.creditLimit)} credit line` : ""}` });
   return p;
 }
 
-export async function updatePortal(tx: Tx, id: string, opts: { name?: string; creditLimit?: number; active?: boolean; notes?: string | null }, actorId: string) {
+export async function updatePortal(tx: Tx, id: string, opts: { name?: string; creditLimit?: number; active?: boolean; notes?: string | null; settlement?: "credit" | "cycle"; cycleDay?: number }, actorId: string) {
   const [p] = await tx.select().from(schema.portals).where(eq(schema.portals.id, id));
   if (!p) throw new Error("Portal not found");
   const set: Partial<Portal> = {};
@@ -82,6 +102,8 @@ export async function updatePortal(tx: Tx, id: string, opts: { name?: string; cr
   if (opts.creditLimit !== undefined && opts.creditLimit >= 0 && opts.creditLimit !== p.creditLimit) set.creditLimit = opts.creditLimit;
   if (opts.active !== undefined && opts.active !== p.active) set.active = opts.active;
   if (opts.notes !== undefined) set.notes = opts.notes;
+  if (opts.settlement !== undefined && opts.settlement !== p.settlement) set.settlement = opts.settlement;
+  if (opts.cycleDay !== undefined && opts.cycleDay >= 0 && opts.cycleDay <= 6 && opts.cycleDay !== p.cycleDay) set.cycleDay = opts.cycleDay;
   if (Object.keys(set).length === 0) return;
   await tx.update(schema.portals).set(set).where(eq(schema.portals.id, id));
   await audit(tx, { actorId, action: "portal.updated", entityType: "portal", entityId: id, entityRef: set.name ?? p.name, summary: `Updated portal ${set.name ?? p.name}` });
