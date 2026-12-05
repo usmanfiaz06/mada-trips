@@ -3,7 +3,7 @@ import { useActionState, useRef, useState, type ReactNode } from "react";
 import { Plane, Hotel, ReceiptText, Printer, Plus, Trash2, Clock, Undo2, Bus, Paperclip, FileText } from "lucide-react";
 import { useT } from "@/lib/i18n/client";
 import { AIRLINES } from "@/lib/travel-data";
-import { createDocument, updateDocument, importTicketPdf, importAirlinePdf, extractTicketQr } from "./actions";
+import { createDocument, updateDocument, importTicketPdf, importAirlinePdf, importAirlineOcr, extractTicketQr } from "./actions";
 import { DocumentSheet } from "./document-sheet";
 import {
   type DocType, type ItineraryData, type TransportData, type VoucherData, type ReceiptData, type Pax, type LineItem,
@@ -287,20 +287,33 @@ function ItineraryForm({ d, set }: { d: ItineraryData; set: (f: (p: ItineraryDat
 
   const [importing, setImporting] = useState(false);
   const [importErr, setImportErr] = useState("");
+  const [ocrNote, setOcrNote] = useState("");
+  const applyImport = (data: { bookingRef?: string; ticketNumbers?: string; passengers?: { name: string; kind: string }[]; items?: ItItem[] }) =>
+    set((p) => ({
+      ...p,
+      bookingRef: data.bookingRef || p.bookingRef,
+      ticketNumbers: data.ticketNumbers || p.ticketNumbers,
+      passengers: data.passengers?.length ? data.passengers : p.passengers,
+      items: data.items?.length ? data.items : p.items,
+    }));
   const onImport = async (file: File) => {
-    setImporting(true); setImportErr("");
+    setImporting(true); setImportErr(""); setOcrNote("");
     try {
       const fd = new FormData(); fd.append("file", file);
       const r = await importAirlinePdf(fd);
-      if (r.ok) set((p) => ({
-        ...p,
-        bookingRef: r.data.bookingRef || p.bookingRef,
-        ticketNumbers: r.data.ticketNumbers || p.ticketNumbers,
-        passengers: r.data.passengers?.length ? r.data.passengers : p.passengers,
-        items: r.data.items?.length ? r.data.items : p.items,
-      }));
+      if (r.ok) applyImport(r.data);
       else setImportErr(r.error);
     } catch { setImportErr(t("Couldn't read this e-ticket. Fill it in manually.")); }
+    finally { setImporting(false); }
+  };
+  const onOcr = async (file: File) => {
+    setImporting(true); setImportErr(""); setOcrNote("");
+    try {
+      const fd = new FormData(); fd.append("file", file);
+      const r = await importAirlineOcr(fd);
+      if (r.ok) { applyImport(r.data); setOcrNote(t("Read by OCR — please check every field, especially the ticket number(s).")); }
+      else setImportErr(r.error);
+    } catch { setImportErr(t("OCR couldn't read this ticket. Fill it in manually.")); }
     finally { setImporting(false); }
   };
 
@@ -312,9 +325,14 @@ function ItineraryForm({ d, set }: { d: ItineraryData; set: (f: (p: ItineraryDat
             {importing ? t("Reading…") : t("Import e-ticket PDF")}
             <input type="file" accept="application/pdf" className="sr-only" disabled={importing} onChange={(e) => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ""; }} />
           </label>
-          <span className="text-[12px] text-ink-3">{t("Upload an airline e-ticket PDF (iTrip / CheckMyTrip and similar) to auto-fill passengers, flights, PNR and ticket numbers. Review before saving.")}</span>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-[13px] font-medium text-ink-2 ring-1 ring-line-strong hover:text-ink hover:ring-ink/40">
+            {importing ? t("Reading…") : t("Read image ticket (OCR)")}
+            <input type="file" accept="application/pdf" className="sr-only" disabled={importing} onChange={(e) => { const f = e.target.files?.[0]; if (f) onOcr(f); e.target.value = ""; }} />
+          </label>
+          <span className="text-[12px] text-ink-3">{t("Upload an airline e-ticket PDF to auto-fill passengers, flights, PNR and tickets. If a normal import says the PDF has no text (Akbar “Print to PDF”), use “Read image ticket (OCR)”. Review before saving.")}</span>
         </div>
         {importErr && <p className="mt-2 text-[12px] text-bad">{t(importErr)}</p>}
+        {ocrNote && <p className="mt-2 text-[12px] text-warn">{ocrNote}</p>}
       </div>
       <Card title={t("Booking")}>
         <Txt label={t("Booking reference (PNR)")} value={d.bookingRef} onChange={(v) => set((p) => ({ ...p, bookingRef: v }))} placeholder="e.g. QX7F2P" />

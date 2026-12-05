@@ -1,3 +1,4 @@
+export const maxDuration = 60;
 import { requirePerm } from "@/lib/auth";
 import { getT } from "@/lib/i18n";
 import { riyadhDate } from "@/lib/dates";

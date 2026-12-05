@@ -12,7 +12,7 @@ import {
   type DocType, type ItineraryData, type TransportData, type VoucherData, type ReceiptData, type FlightItem, type ItItem,
   DOC_TYPES, REF_PREFIX, TRANSPORT_LABEL, receiptTotals, money2, itineraryItems,
 } from "./types";
-import { parseBusTicket, parseAirlineTicket, extractQrFromPdf } from "@/lib/ticket-import";
+import { parseBusTicket, parseAirlineTicket, parseAirlineTicketOcr, extractQrFromPdf } from "@/lib/ticket-import";
 
 const MAX_DATA = 200_000;
 
@@ -165,6 +165,18 @@ export async function importAirlinePdf(fd: FormData): Promise<{ ok: true; data: 
   if (file.size > 10 * 1024 * 1024) return { ok: false, error: "The PDF must be under 10 MB" };
   const bytes = new Uint8Array(await file.arrayBuffer());
   const r = await parseAirlineTicket(bytes);
+  if (!r.ok) return r;
+  return { ok: true, data: { bookingRef: r.data.bookingRef, ticketNumbers: r.data.ticketNumbers, passengers: r.data.passengers, items: r.data.items as ItItem[] } };
+}
+
+/** OCR an image/"Print to PDF" ticket (Akbar, etc.) that has no text layer. Slower, and needs checking. */
+export async function importAirlineOcr(fd: FormData): Promise<{ ok: true; data: Partial<ItineraryData> } | { ok: false; error: string }> {
+  await requirePerm("documents.issue");
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Choose an e-ticket PDF to read" };
+  if (file.size > 10 * 1024 * 1024) return { ok: false, error: "The PDF must be under 10 MB" };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const r = await parseAirlineTicketOcr(bytes);
   if (!r.ok) return r;
   return { ok: true, data: { bookingRef: r.data.bookingRef, ticketNumbers: r.data.ticketNumbers, passengers: r.data.passengers, items: r.data.items as ItItem[] } };
 }

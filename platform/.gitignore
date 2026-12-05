@@ -7,3 +7,7 @@ next-env.d.ts
 # The website is copied in at build time (scripts/copy-site.mjs)
 /public/*
 !/public/adminwork/
+
+# tesseract.js downloads OCR language data at runtime; never commit it
+*.traineddata
+*.traineddata.gz
