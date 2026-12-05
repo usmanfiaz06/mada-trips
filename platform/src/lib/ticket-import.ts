@@ -169,7 +169,14 @@ export async function parseAirlineTicket(bytes: Uint8Array): Promise<{ ok: true;
       lastArr = f.arriveDate || lastArr;
     }
 
-    if (!items.length && !bookingRef) return { ok: false, error: `Couldn't read this e-ticket (read ${lines.length} lines of text). Fill it in manually` };
+    if (!items.length && !bookingRef) {
+      // No text at all → the PDF is an image / "Print to PDF" with no text layer (common for Akbar Travels
+      // tickets). Say so clearly so the user knows to type the details rather than hunting for a fix.
+      const noText = lines.length < 3;
+      return { ok: false, error: noText
+        ? "This ticket has no readable text — it was saved as an image (e.g. “Print to PDF”), so it can't be read automatically. Enter the details below from the ticket."
+        : `Couldn't read this e-ticket's layout (found ${lines.length} lines). Enter the details below.` };
+    }
     return { ok: true, data: { bookingRef, ticketNumbers: tickets.join("\n"), passengers, items } };
   } catch (e) {
     return { ok: false, error: `Couldn't read this e-ticket: ${e instanceof Error ? e.message : String(e)}. Fill it in manually` };
