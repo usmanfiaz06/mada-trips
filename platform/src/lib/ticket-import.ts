@@ -307,3 +307,77 @@ export function sniffItinerary(text: string): LooseItinerary {
 export async function pdfTextOf(bytes: Uint8Array): Promise<string> {
   try { return (await pdfLines(bytes)).join("\n"); } catch { return ""; }
 }
+
+/* ───────────────── OCR fallback (image / "Print to PDF" tickets) ─────────────────
+ * Akbar Travels (and some airlines) hand out tickets printed to PDF with no text layer — the glyphs are
+ * vector outlines, so text extraction yields nothing. For those, render the page to a high-res image and
+ * read it with OCR, then extract the booking data. OCR is imperfect, so the builder flags it for review. */
+
+/** Render up to the first `maxPages` pages to crisp images and OCR them to plain text. */
+export async function ocrPdfText(bytes: Uint8Array, maxPages = 2): Promise<string> {
+  const { pdfjs, createCanvas, CanvasFactory } = await pdfModules();
+  const doc = await pdfjs.getDocument({ data: bytes, useSystemFonts: true, isEvalSupported: false, CanvasFactory }).promise;
+  const { createWorker } = await import("tesseract.js");
+  const worker = await createWorker("eng", 1, { cachePath: "/tmp" });
+  let text = "";
+  try {
+    for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) {
+      const page = await doc.getPage(i);
+      const vp = page.getViewport({ scale: 3 }); // high DPI → much better OCR accuracy on vector-outline text
+      const canvas = createCanvas(Math.ceil(vp.width), Math.ceil(vp.height));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx as unknown as CanvasRenderingContext2D, viewport: vp }).promise;
+      const png = canvas.toBuffer("image/png");
+      const { data } = await worker.recognize(png);
+      text += `\n${data.text}`;
+    }
+  } finally { await worker.terminate(); }
+  return text;
+}
+
+/** Pull booking fields out of OCR'd ticket text — best-effort, for the user to review. */
+export function parseAirlineOcr(text: string): ParsedItinerary {
+  const s = sniffItinerary(text);
+  const pnr = (text.match(/airline\s*ref[:.\s]+([A-Z0-9]{5,7})/i)?.[1] || s.bookingRef || "").toUpperCase();
+  const tks = [...new Set([...text.matchAll(/\b(\d{3})[- ]?(\d{10})\b/g)].map((m) => `${m[1]}-${m[2]}`))];
+  const tickets = tks.length ? tks.join("\n") : (s.ticketNumbers || "");
+  const passengers: { name: string; kind: string }[] = [];
+  // When OCR flattens the layout, a passenger name often runs straight into the next field on the same
+  // visual line ("YASMIN AHMED Flight SV"). Cut the name at the first word that is plainly not part of it.
+  const STOP = /^(flight|dep|arr|departure|arrival|ticket|airline|ref|pnr|economy|business|class|seat|adult|child|infant|date|booking|baggage|terminal|gate|to|from|fare|status|confirmed|issued)$/i;
+  for (const m of text.matchAll(/\b(?:Mr|Mrs|Ms|Miss|Mstr|Master|Dr)\.?\s+([A-Z][A-Za-z.]+(?:\s+[A-Za-z.]+){0,3})/g)) {
+    const words: string[] = [];
+    for (const w of m[1].split(/\s+/)) {
+      if (STOP.test(w) || /^[A-Z]{2}\d*$/.test(w)) break; // stop at a keyword or a short all-caps code (e.g. SV)
+      words.push(w);
+    }
+    const name = words.join(" ").replace(/[.\s]+$/, "").trim();
+    if (name.length > 2 && !passengers.some((p) => p.name.toUpperCase() === name.toUpperCase())) passengers.push({ name, kind: "Adult" });
+  }
+  const codes = s.route ? s.route.split(" → ") : [];
+  const times = [...text.matchAll(/\b([0-2]?\d:[0-5]\d)\b/g)].map((m) => m[1]);
+  const fno = text.match(/\b([A-Z]{2})\s?(\d{2,4})\b(?!\d)/);
+  const items: ParsedItItem[] = [];
+  if (codes.length >= 2) {
+    items.push({
+      kind: "flight", airline: s.airline || "", airlineCode: fno?.[1] ?? "", flightNo: fno ? `${fno[1]}${fno[2]}` : "",
+      fromCode: codes[0], fromCity: "", toCode: codes[codes.length - 1], toCity: "", fromTerminal: "", toTerminal: "",
+      departDate: s.travelDate || "", departTime: times[0] || "", arriveDate: "", arriveTime: times[1] || "",
+      cabin: /\bbusiness\b/i.test(text) ? "Business" : /\beconomy\b/i.test(text) ? "Economy" : "",
+      baggage: text.match(/(\d{1,2}\s*KG)/i)?.[1]?.toUpperCase() ?? "",
+    });
+  }
+  return { bookingRef: pnr, ticketNumbers: tickets, passengers, items };
+}
+
+/** OCR a text-less ticket PDF and extract what we can. Returns an error only if OCR itself fails. */
+export async function parseAirlineTicketOcr(bytes: Uint8Array): Promise<{ ok: true; data: ParsedItinerary } | { ok: false; error: string }> {
+  try {
+    const text = await ocrPdfText(bytes);
+    if (text.replace(/\s/g, "").length < 20) return { ok: false, error: "Couldn't read enough from this PDF, even with OCR. Enter the details manually." };
+    return { ok: true, data: parseAirlineOcr(text) };
+  } catch (e) {
+    return { ok: false, error: `OCR failed: ${e instanceof Error ? e.message : String(e)}. Enter the details manually.` };
+  }
+}
