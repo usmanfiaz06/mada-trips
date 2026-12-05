@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, ilike, notInArray } from "drizzle-orm";
+import { and, desc, eq, ilike, notInArray, sql } from "drizzle-orm";
 import { db, schema, type Tx } from "@/db";
 import { audit } from "./audit";
 import { nextRef } from "./refs";
@@ -54,11 +54,43 @@ export function parseImportCode(text: string): { cost: number | null; sell: numb
   return { cost, sell, supplier, clientHint };
 }
 
-/** Best-effort match of a client-hint to an existing client (name contains the hint). */
+/** How a free-text client hint is stored and compared as a learned alias: lowercased, spaces collapsed. */
+export function normalizeHint(hint: string | null): string | null {
+  const h = (hint ?? "").toLowerCase().replace(/\s+/g, " ").replace(/^[\s.,;:'"-]+|[\s.,;:'"-]+$/g, "").trim();
+  return h.length >= 2 ? h : null;
+}
+
+/**
+ * Match a client-hint to an existing client. A LEARNED alias wins first — a hint a human has already confirmed
+ * to a specific client ("KEO" → "Khalid Est.") — so that mapping no longer needs the name to literally contain
+ * the hint. Falls back to the original "client name contains the hint" search.
+ */
 export async function matchClient(q: Tx | typeof db, hint: string | null): Promise<string | null> {
-  if (!hint || hint.length < 2) return null;
-  const [c] = await q.select({ id: schema.clients.id }).from(schema.clients).where(ilike(schema.clients.name, `%${hint}%`)).limit(1);
+  const norm = normalizeHint(hint);
+  if (!norm) return null;
+  const [alias] = await q.select({ clientId: schema.clientAliases.clientId }).from(schema.clientAliases)
+    .where(eq(schema.clientAliases.hint, norm)).limit(1);
+  if (alias) {
+    // The FK cascades on client delete, so an alias row always points to a live client — but guard anyway.
+    const [c] = await q.select({ id: schema.clients.id }).from(schema.clients).where(eq(schema.clients.id, alias.clientId)).limit(1);
+    if (c) return c.id;
+  }
+  const [c] = await q.select({ id: schema.clients.id }).from(schema.clients).where(ilike(schema.clients.name, `%${hint!.trim()}%`)).limit(1);
   return c?.id ?? null;
+}
+
+/**
+ * Remember that a free-text hint was confirmed to a client, so the next import carrying the same hint
+ * auto-matches (and can auto-confirm). The latest confirmation wins; repeat confirmations bump times_seen.
+ */
+export async function learnClientAlias(tx: Tx, hint: string | null, clientId: string, actorId: string | null): Promise<void> {
+  const norm = normalizeHint(hint);
+  if (!norm) return;
+  await tx.insert(schema.clientAliases).values({ hint: norm, clientId, createdBy: actorId })
+    .onConflictDoUpdate({
+      target: schema.clientAliases.hint,
+      set: { clientId, createdBy: actorId, timesSeen: sql`${schema.clientAliases.timesSeen} + 1`, updatedAt: new Date() },
+    });
 }
 
 /** Build the booking description/route and travel date from a parsed flight itinerary. */
@@ -213,6 +245,8 @@ export async function confirmImport(tx: Tx, id: string, v: ConfirmInput, actorId
     await recordSupplierPayment(tx, b, { source: v.supplierPay, account: v.supplierAccount ?? v.paymentAccount, portalId: v.supplierPortalId ?? null, recordedBy: actorId, forceApproval: false });
   }
   await tx.update(schema.saleImports).set({ status: "confirmed", bookingId: b.id, matchedClientId: client.id, netCost: v.netCost, sellPrice: v.sellPrice, updatedAt: new Date() }).where(eq(schema.saleImports.id, id));
+  // Learn the hint → client mapping so the next import with the same hint auto-matches (and can auto-confirm).
+  await learnClientAlias(tx, imp.clientHint, client.id, actorId);
   await audit(tx, { actorId, action: "import.confirmed", entityType: "import", entityId: id, entityRef: imp.ref, summary: `Import ${imp.ref} confirmed into ${ref}` });
   return b;
 }
@@ -243,9 +277,18 @@ export async function qualifiesForAuto(q: Tx | typeof db, imp: SaleImport): Prom
  */
 export async function tryAutoConfirm(importId: string, opts: { force?: boolean } = {}): Promise<{ confirmed: boolean; bookingId?: string; reason?: string }> {
   try {
-    const imp = await importById(db, importId);
+    let imp = await importById(db, importId);
     if (!imp) return { confirmed: false, reason: "not found" };
     if (!opts.force) { const s = await getSettings(db); if (!s.autoConfirmImports) return { confirmed: false, reason: "auto-confirm off" }; }
+    // Learning is retroactive: an import that couldn't be matched when it arrived may match now that a human has
+    // taught the hint. Re-try the hint and persist the match so this (and the ops sweep) can auto-confirm it.
+    if (!imp.matchedClientId && imp.status === "pending" && imp.clientHint) {
+      const late = await matchClient(db, imp.clientHint);
+      if (late) {
+        await db.update(schema.saleImports).set({ matchedClientId: late, updatedAt: new Date() }).where(eq(schema.saleImports.id, imp.id));
+        imp = { ...imp, matchedClientId: late };
+      }
+    }
     const q = await qualifiesForAuto(db, imp);
     if (!q.ok) return { confirmed: false, reason: q.reason };
     const actor = imp.createdBy as string;

@@ -768,6 +768,19 @@ export const saleImports = pgTable("sale_imports", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("sale_imports_status_idx").on(t.status, t.createdAt)]);
 
+// Learned client matching: a booking import carries a free-text client hint ("KEO", "al noor"). When a human
+// confirms the import against a specific client, we remember hint → client so the same hint auto-matches next
+// time — turning a review into an auto-confirm. One row per normalised hint; the latest confirmed client wins.
+export const clientAliases = pgTable("client_aliases", {
+  id: id(),
+  hint: text("hint").notNull(),                       // normalised: lowercased, spaces collapsed
+  clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  timesSeen: integer("times_seen").notNull().default(1),
+  createdBy: uuid("created_by").references(() => users.id), // who last confirmed this mapping (null for cron/auto)
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("client_aliases_hint_idx").on(t.hint)]);
+
 // Ops Agent: a scheduled sweep of the whole operation that flags everything needing attention (overdue
 // collections, over-limit clients, unpaid supplier costs, thin margins, stale imports, unverified closes,
 // supplier refunds due) into one digest, and opens follow-up tasks. Each run is one row.
