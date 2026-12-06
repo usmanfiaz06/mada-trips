@@ -253,6 +253,13 @@
       "when": 1790851573234,
       "tag": "0035_client_aliases",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1790851574234,
+      "tag": "0036_heal_stranded_supplier_payments",
+      "breakpoints": true
     }
   ]
 }

@@ -293,7 +293,7 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
                       <p className={cx("mt-1.5 text-[12px]", over ? "text-gold-2" : "text-ink-3")}>
                         {over
                           ? t("This cost is more than {name}'s {v} available — recording it will push the portal past its limit.", { name: picked.name, v: show(picked.headroom) })
-                          : t("Draws {v} from {name} once the directors approve.", { v: show(netH), name: picked.name })}
+                          : t("Draws {v} from {name}. A director's entry applies at once; anyone else's waits for a director to approve.", { v: show(netH), name: picked.name })}
                       </p>
                     )}
                   </div>
