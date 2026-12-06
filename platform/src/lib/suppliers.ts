@@ -82,9 +82,13 @@ export async function recordSupplierPayment(tx: Tx, b: Booking, opts: {
 
 type Req = typeof schema.approvalRequests.$inferSelect;
 
-/** Applied when the directors decide a partner-fronted supplier payment. */
+/** Applied when a supplier payment's approval is decided (by a director's vote, or auto on their own authority). */
 export async function finalizeSupplierPayment(tx: Tx, req: Req, ok: boolean, actorId: string) {
-  const [sp] = await tx.select().from(schema.supplierPayments).where(and(eq(schema.supplierPayments.approvalId, req.id), eq(schema.supplierPayments.status, "pending_approval")));
+  // Find the pending payment by its booking, not by approval_id: on a director's auto-approval, createApproval
+  // runs this the instant the request is approved — BEFORE recordSupplierPayment has linked approval_id onto the
+  // row — so an approval_id lookup would miss it and strand the payment at "pending_approval" forever. Only ever
+  // one payment is pending per booking (recordSupplierPayment refuses a second), so the booking identifies it.
+  const [sp] = await tx.select().from(schema.supplierPayments).where(and(eq(schema.supplierPayments.bookingId, req.entityId), eq(schema.supplierPayments.status, "pending_approval")));
   if (!sp) return;
   const [b] = await tx.select().from(schema.bookings).where(eq(schema.bookings.id, sp.bookingId));
   if (!ok) {
