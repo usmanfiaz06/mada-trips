@@ -18,6 +18,7 @@ import { ActionForm, SubmitButton } from "@/components/client";
 import { SunGauge } from "@/components/charts";
 import { ClearTable } from "./clear-table";
 import { AccountEditor, MovementsList } from "./finance-ui";
+import { ReconcileCard } from "./reconcile-card";
 import { ApprovalToggle } from "@/components/approval-toggle";
 import { addBankAccount, addBankTxn, depositCash, handCash, settleBsp, transferFunds } from "./actions";
 
@@ -253,6 +254,8 @@ export default async function FinancePage() {
           </div>
         </Card>
       )}
+
+      {canRec && <ReconcileCard accounts={cash.accounts.map((a) => ({ key: a.key, name: a.name, balance: a.balance }))} today={today} isDirector={u.isDirector} />}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         {movements.map(({ key, rows }) => (

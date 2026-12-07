@@ -13,7 +13,7 @@ import { isIsoDate, isUuid } from "@/lib/security";
 import { settleBspClosing } from "@/lib/bsp";
 import { accountNames, isValidAccount, primaryAccountKey, uniqueAccountKey } from "@/lib/accounts";
 import { proposeCashMove } from "@/lib/cash";
-import { cashOnHand } from "@/lib/finance";
+import { cashOnHand, cashPosition } from "@/lib/finance";
 
 /** Validate an optional "which partner did this" id — must be a real partner, or nothing. */
 async function validPartner(id: string | null): Promise<string | null> {
@@ -170,6 +170,58 @@ export async function addBankTxn(_: ActionState, fd: FormData): Promise<ActionSt
       { op: "txn", account, direction, kind, amount, note, date, partnerId }, amount, str(fd, "sendForApproval") === "on"));
     revalidatePath("/adminwork", "layout");
     return { ok: ref.status === "approved" ? `Recorded (${ref.ref})` : `Sent to the directors to approve (${ref.ref})` };
+  } catch (e) { return toState(e); }
+}
+
+/**
+ * Reconcile / correct a bank account's balance. A director (anyone with finance.reconcile) states what the
+ * account REALLY holds — read off the bank app/statement — or posts a direct correction; we book the
+ * difference as a dated "adjustment" so the computed balance matches reality. It runs through the cash-approval
+ * route, so a director's own correction applies at once and is fully recorded (approval AP-… + audit entry +
+ * an adjustment line in the account's movements); anyone else's waits for a director. A large correction needs
+ * an explicit confirmation tick — the one caution we insist on before money on the books is changed by hand.
+ */
+export async function reconcileBank(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requirePerm("finance.reconcile");
+  const account = str(fd, "account");
+  const mode = str(fd, "mode") === "adjust" ? "adjust" : "balance";
+  const date = str(fd, "date") || riyadhDate();
+  const reason = optStr(fd, "reason")?.slice(0, 200) ?? null;
+  if (!(await isValidAccount(account))) return { error: "Choose the bank account" };
+  if (!isIsoDate(date) || date > riyadhDate()) return { error: "Pick a valid date (not in the future)" };
+  if (!reason || reason.trim().length < 3) return { error: "Add a short reason so the correction is on record" };
+  try {
+    const acctName = (await accountNames())[account] ?? account;
+    const current = (await cashPosition()).accounts.find((a) => a.key === account)?.balance ?? 0;
+    let direction: "in" | "out"; let amount: number; let note: string; let title: string;
+    if (mode === "balance") {
+      const rawTarget = str(fd, "target");
+      if (!rawTarget) return { error: "Enter the actual balance shown by the bank" };
+      const target = toHalalas(rawTarget);
+      const delta = target - current;
+      if (delta === 0) return { error: `${acctName} already shows SAR ${sar(current)} — nothing to reconcile` };
+      direction = delta > 0 ? "in" : "out";
+      amount = Math.abs(delta);
+      note = `Reconciled to SAR ${sar(target)} (was SAR ${sar(current)}) — ${reason.trim()}`;
+      title = `Reconcile ${acctName} to SAR ${sar(target)}`;
+    } else {
+      const dir = str(fd, "direction");
+      if (dir !== "in" && dir !== "out") return { error: "Choose whether to increase or decrease the balance" };
+      amount = toHalalas(str(fd, "amount"));
+      if (amount <= 0) return { error: "Enter the adjustment amount" };
+      direction = dir;
+      note = `Adjustment ${direction === "in" ? "+" : "−"}SAR ${sar(amount)} — ${reason.trim()}`;
+      title = `Adjust ${acctName} ${direction === "in" ? "up" : "down"} by SAR ${sar(amount)}`;
+    }
+    // The one caution: a large correction (≥ SAR 5,000, or ≥ 25% of the current balance) needs a confirm tick.
+    const big = amount >= 500_000 || (current > 0 && amount >= current * 0.25);
+    if (big && str(fd, "confirm") !== "on") {
+      return { error: `This changes ${acctName} by SAR ${sar(amount)}. Tick “I've checked the bank” to confirm.` };
+    }
+    const ref = await db.transaction((tx) => proposeCashMove(tx, u.id, title,
+      { op: "txn", account, direction, kind: "adjustment", amount, note, date, partnerId: null }, amount, str(fd, "sendForApproval") === "on"));
+    revalidatePath("/adminwork", "layout");
+    return { ok: ref.status === "approved" ? `${acctName} reconciled · ${ref.ref}` : `Sent to the directors to approve · ${ref.ref}` };
   } catch (e) { return toState(e); }
 }
 
