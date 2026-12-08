@@ -27,6 +27,7 @@ export const PERMISSIONS = {
   "activity.view":       { group: "admin",     en: "See the full activity log",          ar: "عرض سجل النشاط الكامل" },
   "settings.manage":     { group: "admin",     en: "Change limits & rules",              ar: "تعديل الحدود والقواعد" },
   "letters.manage":      { group: "admin",     en: "Write & issue letterhead letters",   ar: "كتابة وإصدار الخطابات الرسمية" },
+  "vault.manage":        { group: "admin",     en: "Manage the credential vault",        ar: "إدارة خزنة بيانات الدخول" },
   "documents.issue":     { group: "sales",     en: "Issue branded tickets & receipts",   ar: "إصدار التذاكر والإيصالات الرسمية" },
 } as const;
 
