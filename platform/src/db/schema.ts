@@ -795,3 +795,43 @@ export const opsRuns = pgTable("ops_runs", {
   createdAt: createdAt(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
 }, (t) => [index("ops_runs_created_idx").on(t.createdAt)]);
+
+/* ───────────── Credential vault ─────────────
+ * A directory of the company's platform logins (Amadeus, Akbar, iTrip, banks, email…). Directors manage and
+ * see everything; others see only the entries explicitly shared with them. The password and private notes are
+ * stored ENCRYPTED (AES-256-GCM, key in the VAULT_KEY env secret) and only ever decrypted on an explicit
+ * "reveal", which is logged. Who holds the OTP / authenticator, who may view, who changed the password and who
+ * revealed it are all tracked (holders + the audit trail). Secrets never appear in audit summaries or logs. */
+export const vaultItems = pgTable("vault_items", {
+  id: id(),
+  name: text("name").notNull(),                         // "Amadeus PCC — main", "Akbar portal"
+  platform: text("platform"),                           // grouping label: Amadeus, Akbar, Bank, Email…
+  parentId: uuid("parent_id").references((): AnyPgColumn => vaultItems.id, { onDelete: "set null" }), // sub-account → main
+  url: text("url"),
+  username: text("username"),
+  secretCipher: text("secret_cipher"),                  // encrypted password (null = none stored)
+  noteCipher: text("note_cipher"),                      // encrypted private notes
+  hint: text("hint"),                                   // non-secret reminder, e.g. "card ends 1234"
+  authMethod: text("auth_method").notNull().default("none"), // none|sms_otp|email_otp|authenticator|backup_codes|hardware_key
+  otpContact: text("otp_contact"),                      // where the OTP lands (masked phone / mailbox)
+  otpHolderId: uuid("otp_holder_id").references(() => users.id),            // who receives the SMS/call OTP
+  authenticatorHolderId: uuid("authenticator_holder_id").references(() => users.id), // who holds the 2FA app/key
+  archived: boolean("archived").notNull().default(false),
+  sort: integer("sort").notNull().default(0),
+  lastPasswordChangeAt: timestamp("last_password_change_at", { withTimezone: true }),
+  lastPasswordChangeBy: uuid("last_password_change_by").references(() => users.id),
+  createdBy: uuid("created_by").references(() => users.id),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("vault_items_platform_idx").on(t.platform), index("vault_items_parent_idx").on(t.parentId)]);
+
+// Who (besides directors) may see a vault entry, and whether they may reveal its secret.
+export const vaultAccess = pgTable("vault_access", {
+  id: id(),
+  itemId: uuid("item_id").notNull().references(() => vaultItems.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  canReveal: boolean("can_reveal").notNull().default(false), // false = sees the entry, not the password
+  grantedBy: uuid("granted_by").references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("vault_access_once").on(t.itemId, t.userId), index("vault_access_user_idx").on(t.userId)]);

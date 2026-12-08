@@ -3,6 +3,7 @@ import { getT } from "@/lib/i18n";
 import { navCounts } from "@/lib/counts";
 import { canSeeIssuance } from "@/lib/issuance";
 import { whatsDue } from "@/lib/briefing";
+import { hasVaultShares } from "@/lib/vault";
 import { getSettings } from "@/lib/settings";
 import { observe } from "@/lib/perf";
 import { Sidebar, type NavSection } from "@/components/shell/sidebar";
@@ -19,8 +20,9 @@ export const maxDuration = 30;
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUser();
   const t = await getT();
-  const [counts, issuer, s, alerts] = await observe("app-shell", () =>
-    Promise.all([navCounts(u), canSeeIssuance(u), getSettings(), whatsDue(u)]));
+  const [counts, issuer, s, alerts, vaultShared] = await observe("app-shell", () =>
+    Promise.all([navCounts(u), canSeeIssuance(u), getSettings(), whatsDue(u), can(u, "vault.manage") ? Promise.resolve(false) : hasVaultShares(u.id)]));
+  const showVault = can(u, "vault.manage") || vaultShared;
 
   const sections: NavSection[] = [
     { label: t("Workspace"), items: [
@@ -56,7 +58,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ] : []),
       { href: "/adminwork/partners", label: t("Partners"), icon: "Handshake" as const },
     ] }] : []),
-    ...(can(u, "team.manage") || can(u, "roles.manage") || can(u, "activity.view") || can(u, "settings.manage") || can(u, "letters.manage") ? [{ label: t("Admin"), items: [
+    ...(can(u, "team.manage") || can(u, "roles.manage") || can(u, "activity.view") || can(u, "settings.manage") || can(u, "letters.manage") || showVault ? [{ label: t("Admin"), items: [
+      ...(showVault ? [{ href: "/adminwork/vault", label: t("Credential vault"), icon: "KeyRound" as const }] : []),
       ...(can(u, "letters.manage") ? [{ href: "/adminwork/letters", label: t("Letters"), icon: "FileText" as const }] : []),
       ...(can(u, "team.manage") ? [{ href: "/adminwork/team", label: t("Team"), icon: "UserCog" as const }] : []),
       ...(can(u, "roles.manage") ? [{ href: "/adminwork/team/roles", label: t("Roles & access"), icon: "ShieldCheck" as const }] : []),
