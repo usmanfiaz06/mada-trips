@@ -81,6 +81,9 @@ export async function createSale(_: ActionState, fd: FormData): Promise<ActionSt
   const passengers = travellers.map((x) => x.name).filter(Boolean).join(", ").slice(0, 1000);
   const tickets = ticketsFrom(fd);
   if (v.paidNow < 0 || v.paidNow > v.sellPrice) return { error: "Amount paid can't be more than the selling price", fields: { paidNow: "x" } };
+  // A receiving bank is recorded only when money is actually taken now by bank (not cash, not pay-later).
+  const takingBankPayment = v.paidNow > 0 && v.method !== "cash";
+  if (takingBankPayment && !(v.account && await isValidAccount(v.account))) return { error: "Choose which bank received the payment", fields: { account: "x" } };
   if (v.serviceType === "flight" && !v.pnr) return { error: "Flights need a PNR", fields: { pnr: "x" } };
   // Non-flight services: the server builds the description from the structured answers.
   let details: Record<string, unknown> | null = null;
@@ -125,8 +128,9 @@ export async function createSale(_: ActionState, fd: FormData): Promise<ActionSt
       if (!client) throw new Error("Choose a client or add a new one");
 
       const channel = client.type === "retail" ? "retail" : "corporate"; // for reporting and issuing scope
-      // Which bank account the money lands in — chosen on the sale, validated against the live bank list.
-      const account = (v.account && await isValidAccount(v.account)) ? v.account : await primaryAccountKey();
+      // Record the receiving bank only when a non-cash payment is actually taken now (validated above). Pay-later
+      // and cash receipts don't land in a company bank, so the booking keeps no account until a payment is recorded.
+      const receivedAccount = takingBankPayment ? v.account! : null;
       const acctNames = await accountNames();
       const bdate = businessDate(new Date(), s.closeHour);
       const unpaid = v.sellPrice - v.paidNow;
@@ -158,7 +162,7 @@ export async function createSale(_: ActionState, fd: FormData): Promise<ActionSt
       const [{ rate: sellerRate }] = await tx.select({ rate: schema.users.commissionBps }).from(schema.users).where(eq(schema.users.id, sellerId));
       const ref = await nextRef(tx, "S", 10000);
       const [b] = await tx.insert(schema.bookings).values({
-        ref, channel, account, serviceType: v.serviceType, clientId: client.id, passengers, paxCount: travellers.length, travellers,
+        ref, channel, account: receivedAccount, serviceType: v.serviceType, clientId: client.id, passengers, paxCount: travellers.length, travellers,
         description: v.description || null, details, supplier: v.supplier || null, pnr: v.pnr?.toUpperCase() || null, travelDate: v.travelDate || null,
         commissionBps: sellerRate, viaBsp: v.serviceType === "flight" && v.viaBsp === "1", supplierReviewed: true,
         netCost: v.netCost, sellPrice: v.sellPrice, status: needsCredit ? "awaiting_credit" : "pending_issue",
@@ -181,10 +185,10 @@ export async function createSale(_: ActionState, fd: FormData): Promise<ActionSt
             if (h) cashHolder = h.id;
           }
         }
-        const payAccount = isCash ? "cash" : account;
+        const payAccount = isCash ? "cash" : receivedAccount!;
         await tx.insert(schema.payments).values({ bookingId: b.id, clientId: client.id, account: payAccount, method: v.method, amount: v.paidNow, reference: v.paymentRef || null, businessDate: bdate, clearedOn: isCash ? bdate : null, cashHolder, recordedBy: u.id });
         const holderName = cashHolder ? (await tx.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, cashHolder)))[0]?.name : null;
-        await audit(tx, { actorId: u.id, action: "payment.recorded", entityType: "booking", entityId: b.id, entityRef: ref, summary: isCash ? `Received ${sar(v.paidNow)} in cash${holderName ? ` · held by ${holderName}` : ""}` : `Received ${sar(v.paidNow)} by ${v.method} into ${acctNames[account] ?? account}` });
+        await audit(tx, { actorId: u.id, action: "payment.recorded", entityType: "booking", entityId: b.id, entityRef: ref, summary: isCash ? `Received ${sar(v.paidNow)} in cash${holderName ? ` · held by ${holderName}` : ""}` : `Received ${sar(v.paidNow)} by ${v.method} into ${acctNames[payAccount] ?? payAccount}` });
       }
       if (v.note) {
         await tx.insert(schema.remarks).values({ entityType: "booking", entityId: b.id, userId: u.id, body: v.note });
@@ -386,7 +390,7 @@ export async function recordPayment(_: ActionState, fd: FormData): Promise<Actio
         }
       }
       const bdate = businessDate(new Date(), s.closeHour);
-      const acct = isCash ? "cash" : ((await isValidAccount(str(fd, "account"))) ? str(fd, "account") : b.account);
+      const acct = isCash ? "cash" : ((await isValidAccount(str(fd, "account"))) ? str(fd, "account") : (b.account ?? await primaryAccountKey()));
       await tx.insert(schema.payments).values({ bookingId: id, clientId: b.clientId, account: acct, method, amount, reference: optStr(fd, "reference")?.slice(0, 60) ?? null, businessDate: bdate, clearedOn: isCash ? bdate : null, cashHolder, recordedBy: u.id });
       const acctNames = await accountNames();
       const holderName = cashHolder ? (await tx.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, cashHolder)))[0]?.name : null;
@@ -533,12 +537,13 @@ export async function requestRefund(_: ActionState, fd: FormData): Promise<Actio
       // The customer leg is money out now; the supplier leg is what we get back (possibly later).
       const customerAmount = Math.max(0, clearedReceived - clientFee);
       const supplierAmount = supStatus === "waived" ? 0 : Math.max(0, supplierPaid - supplierFee);
+      const defAcct = b.account ?? await primaryAccountKey(); // the sale may carry no account (pay-later); fall back to the primary bank
       const payload = {
         reason,
-        customer: { amount: customerAmount, method: custMethod, account: custMethod === "transfer" || custMethod === "card" ? (optStr(fd, "custAccount") ?? b.account) : null,
+        customer: { amount: customerAmount, method: custMethod, account: custMethod === "transfer" || custMethod === "card" ? (optStr(fd, "custAccount") ?? defAcct) : null,
           holderId: custMethod === "cash" ? optStr(fd, "custHolder") : null, date: custDate, clientFee },
         supplier: { status: supStatus, method: supMethod, amount: supplierAmount, fee: supStatus === "waived" ? supplierPaid : supplierFee,
-          account: supMethod === "bank" ? (optStr(fd, "supAccount") ?? b.account) : null, portalId: supMethod === "credit" ? (optStr(fd, "supPortal") ?? sp?.portalId ?? null) : null,
+          account: supMethod === "bank" ? (optStr(fd, "supAccount") ?? defAcct) : null, portalId: supMethod === "credit" ? (optStr(fd, "supPortal") ?? sp?.portalId ?? null) : null,
           dueDate: supStatus === "due" ? (isIsoDate(str(fd, "supDueDate")) ? str(fd, "supDueDate") : null) : null,
           receivedDate: supStatus === "received" ? (isIsoDate(str(fd, "supReceivedDate")) ? str(fd, "supReceivedDate") : custDate) : null },
       };

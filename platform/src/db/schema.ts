@@ -129,7 +129,7 @@ export const bookings = pgTable("bookings", {
   id: id(),
   ref: text("ref").notNull().unique(),
   channel: text("channel").notNull(), // retail | corporate
-  account: text("account").notNull(), // retail | corporate  (bank account it settles into)
+  account: text("account"),           // the bank account a payment was received into; null until money is received (pay-later / cash)
   serviceType: text("service_type").notNull(), // flight | hotel | visa | package | transport | event | other
   clientId: uuid("client_id").notNull().references(() => clients.id),
   passengers: text("passengers").notNull(),

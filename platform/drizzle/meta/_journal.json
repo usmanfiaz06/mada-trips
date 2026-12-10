@@ -267,6 +267,13 @@
       "when": 1790851575234,
       "tag": "0037_vault",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1790851576234,
+      "tag": "0038_booking_account_optional",
+      "breakpoints": true
     }
   ]
 }

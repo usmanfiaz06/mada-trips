@@ -224,8 +224,10 @@ export async function confirmImport(tx: Tx, id: string, v: ConfirmInput, actorId
   const unpaid = v.sellPrice - v.paidNow;
   const ref = await nextRef(tx, "S", 10000);
   const travellers = (imp.travellers as { name: string }[] | null) ?? [];
+  // Record the receiving bank only when a non-cash payment is actually taken now; pay-later keeps no account.
+  const receivedAccount = v.paidNow > 0 && v.paymentMethod !== "cash" ? (v.paymentAccount || null) : null;
   const [b] = await tx.insert(schema.bookings).values({
-    ref, channel: client.type === "retail" ? "retail" : "corporate", account: v.paymentAccount || "retail",
+    ref, channel: client.type === "retail" ? "retail" : "corporate", account: receivedAccount,
     serviceType: v.serviceType, clientId: client.id, passengers: imp.passengers || (travellers.map((t) => t.name).join(", ") || "—"),
     paxCount: Math.max(1, travellers.length), travellers, description: v.description || imp.description || null,
     details: (imp.details as Record<string, unknown>) ?? null, supplier: v.supplier || null, pnr: v.pnr?.toUpperCase() || null,

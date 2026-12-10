@@ -162,7 +162,7 @@ async function main() {
         const clearLag = isCorp ? 0 : 1 + Math.floor(rnd() * 2);
         const clearedOn = daysAgo - clearLag >= 1 ? riyadhDay(at(daysAgo - clearLag - (isCorp ? 12 : 0), 12)) : null;
         await db.insert(schema.payments).values({
-          bookingId: b.id, clientId: client.id, account: b.account, method: isCorp ? "transfer" : pick(["mada", "mada", "card", "cash", "transfer"]),
+          bookingId: b.id, clientId: client.id, account: b.account ?? "retail", method: isCorp ? "transfer" : pick(["mada", "mada", "card", "cash", "transfer"]),
           amount: sar(paid), collectedAt: payAt, businessDate: riyadhDay(payAt), clearedOn: clearedOn && clearedOn <= riyadhDay(new Date()) ? clearedOn : null,
           clearedBy: clearedOn ? uA.id : null, recordedBy: preparer.id, reference: isCorp ? `WT${Math.floor(rnd() * 1e8)}` : null, createdAt: payAt,
         });

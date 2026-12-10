@@ -77,7 +77,7 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
   const [paid, setPaid] = useState<string | null>(null);
   const [method, setMethod] = useState("mada");
   const [issueNow, setIssueNow] = useState(true);
-  const [account, setAccount] = useState<string>(defaultAccount);
+  const [account, setAccount] = useState<string>(""); // no bank preselected — chosen only when money is received now
   const [cashHolder, setCashHolder] = useState<string>(myUserId);
   const [supplierPay, setSupplierPay] = useState("unpaid");
   const [supplierAccount, setSupplierAccount] = useState<string>(defaultAccount);
@@ -330,7 +330,10 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
             </div>
           </div>
 
-          {method === "cash" ? (
+          {/* Where the money lands is only asked when money is actually received now. Pay-later keeps no bank. */}
+          {paidH <= 0 ? (
+            <p className="mt-4 text-[12px] text-ink-3">{t("No payment now — you'll choose which bank received it when you record a payment later.")}</p>
+          ) : method === "cash" ? (
             <div className="mt-4 animate-rise">
               <span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Who received the cash?")}</span>
               <select name="cashHolder" value={cashHolder} onChange={(e) => setCashHolder(e.target.value)} className="field h-10">
@@ -339,13 +342,14 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
               <p className="mt-1.5 text-[12px] text-ink-3">{t("Cash is counted as received right away and tracked as held by this person until it's deposited or handed over.")}</p>
             </div>
           ) : (
-            <div className="mt-4">
-              <span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Into which bank account?")}</span>
+            <div className="mt-4 animate-rise">
+              <span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Which bank received it?")} <span className="text-gold-2">*</span></span>
               <div className="flex flex-wrap gap-1 rounded-[22px] bg-sunken p-1">
                 {accounts.map((a) => (
                   <button key={a.value} type="button" onClick={() => setAccount(a.value)} className={cx("h-10 rounded-full px-4 text-[13.5px] transition", account === a.value ? "bg-ink text-bg" : "text-ink-3 hover:text-ink")}>{a.label}</button>
                 ))}
               </div>
+              {!account && <p className="mt-1.5 text-[12px] text-gold-2">{t("Choose which bank received the payment.")}</p>}
               <input type="hidden" name="account" value={account} />
             </div>
           )}
@@ -392,7 +396,7 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
         <div className="night relative overflow-hidden rounded-card p-6">
           <div className="night-grid pointer-events-none absolute inset-0 opacity-40" />
           <div className="relative">
-            <div className="flex items-center justify-between text-[12.5px] text-tile-ink-3"><span>{t("Summary")}</span>{ctype && <span>{accountName(account)}</span>}</div>
+            <div className="flex items-center justify-between text-[12.5px] text-tile-ink-3"><span>{t("Summary")}</span>{paidH > 0 && method !== "cash" && account && <span>{t("Received in {a}", { a: accountName(account) })}</span>}</div>
             <div className="mt-4 min-h-[44px]">
               <div className="truncate text-[18px] font-[420]">{client?.name ?? newClient?.name ?? <span className="text-tile-ink-3">{t("No client yet")}</span>}</div>
               <div className="truncate text-[13px] text-tile-ink-3">{count > 1 && <span className="num">{count} × </span>}{pax || "—"} {pnr && <span dir="ltr">· {pnr}</span>}</div>
