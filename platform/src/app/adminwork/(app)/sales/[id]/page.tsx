@@ -67,6 +67,10 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
   const closed = b.status === "void" || b.status === "refunded";
   const accName = await accountNames();
   const accOpts = await accountOptions();
+  // Where money was actually received — shown in the header only once a payment exists (bank name, or Cash).
+  const receivedLabel = [...new Set(payments.map((x) => x.p.account))].map((a) => (a === "cash" ? t("Cash") : (accName[a] ?? a))).join(", ") || null;
+  // A sale may carry no receiving account yet (pay-later); forms that need a default bank fall back to the first.
+  const defAccount = b.account ?? accOpts[0]?.value ?? "retail";
   const settings = await getSettings();
   const today = riyadhDate();
   // A manager can correct an issued sale's figures/details until it's locked into a signed settlement.
@@ -101,7 +105,8 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
       <Link href="/adminwork/sales" className="mb-4 inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-4 rtl:rotate-180" />{t("Sales & bookings")}</Link>
       <header className="mb-6 flex flex-wrap items-end justify-between gap-4 animate-rise">
         <div>
-          <div className="mb-2 flex flex-wrap items-center gap-2"><Badge tone={st.tone} dot>{t(st.label)}</Badge><Badge>{t(SERVICE[b.serviceType])}</Badge><Badge>{accName[b.account] ?? b.account}</Badge></div>
+          <div className="mb-2 flex flex-wrap items-center gap-2"><Badge tone={st.tone} dot>{t(st.label)}</Badge><Badge>{t(SERVICE[b.serviceType])}</Badge>
+            {receivedLabel && <Badge>{t("Received in: {b}", { b: receivedLabel })}</Badge>}</div>
           <h1 className="text-[34px] font-[380] leading-none tracking-[-0.035em]"><span className="num">{b.ref}</span> <span className="text-ink-3">· {b.paxCount > 2 ? t("{name} and {n} others", { name: b.passengers.split(",")[0], n: b.paxCount - 1 }) : b.passengers}</span></h1>
           <p className="mt-2 text-[14px] text-ink-3">{b.description ?? ""}{b.pnr && <> · PNR <span className="num tracking-wider text-ink" dir="ltr">{b.pnr}</span></>}</p>
         </div>
@@ -223,7 +228,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
               </Table>
             )}
             {owed > 0 && !closed && b.status !== "awaiting_credit" && (
-              <PayForm id={b.id} owedInput={amountInput(owed)} defaultMethod={b.channel === "corporate" ? "transfer" : "mada"} defaultAccount={b.account}
+              <PayForm id={b.id} owedInput={amountInput(owed)} defaultMethod={b.channel === "corporate" ? "transfer" : "mada"} defaultAccount={defAccount}
                 methods={Object.entries(METHOD).map(([k, v]) => ({ k, label: v }))} accounts={accOpts} staff={people} myUserId={u.id} />
             )}
           </Card>
@@ -267,7 +272,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                             <input type="hidden" name="refundId" value={refundRec.id} /><input type="hidden" name="bookingId" value={b.id} />
                             <input type="hidden" name="method" value={refundRec.supplierMethod} />
                             {refundRec.supplierMethod === "bank"
-                              ? <select name="account" className="field h-9" defaultValue={refundRec.supplierAccount ?? b.account}>{accOpts.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}</select>
+                              ? <select name="account" className="field h-9" defaultValue={refundRec.supplierAccount ?? defAccount}>{accOpts.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}</select>
                               : <select name="portalId" className="field h-9" defaultValue={refundRec.supplierPortalId ?? ""}>{portalList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
                             <input name="amount" defaultValue={amountInput(refundRec.supplierAmount)} inputMode="decimal" className="field h-9 num" dir="ltr" />
                             <input type="date" name="date" defaultValue={today} max={today} className="field h-9" dir="ltr" />
@@ -338,7 +343,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                       <ActionForm action={paySupplier} className="flex flex-col gap-2 rounded-2xl bg-surface-2 p-3 ring-1 ring-line">
                         <input type="hidden" name="id" value={b.id} /><input type="hidden" name="source" value="bank" />
                         <span className="text-[12.5px] text-ink-2">{t("Pay from a company bank")}</span>
-                        <select name="account" className="field h-10" defaultValue={b.account}>{accOpts.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}</select>
+                        <select name="account" className="field h-10" defaultValue={defAccount}>{accOpts.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}</select>
                         <SubmitButton variant="outline" size="sm">{t("Mark paid")}</SubmitButton>
                       </ActionForm>
                       {u.partnerId && (
@@ -423,7 +428,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
               <div className="space-y-4">
                 {b.status === "issued" && !refund && (
                   <details><summary className="flex cursor-pointer list-none items-center gap-2 text-[13.5px] text-ink-2 hover:text-ink"><RotateCcw className="size-4" />{t("Request a refund")}</summary>
-                    <RefundForm bookingId={b.id} accounts={accOpts} defaultAccount={b.account}
+                    <RefundForm bookingId={b.id} accounts={accOpts} defaultAccount={defAccount}
                       clearedReceived={cleared} supplierPaid={supplierPay?.sp.status === "settled" ? supplierPaidAmt : 0}
                       defaultSupplierMethod={supplierPay?.sp.source === "portal" ? "credit" : "bank"} defaultPortalId={supplierPay?.sp.portalId ?? null}
                       portals={portalList.map((p) => ({ id: p.id, name: p.name }))} staff={staff} myUserId={u.id} isDirector={u.isDirector}
