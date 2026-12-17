@@ -45,6 +45,7 @@ const SaleSchema = z.object({
   paidNow: money,
   method: z.enum(["cash", "mada", "card", "transfer"]),
   account: z.string().optional(), // which company bank account received the money (validated against the live bank list)
+  payments: z.string().optional(), // split receipt: JSON [{ amount, method, account?, cashHolder?, reference? }]; overrides paidNow/method/account
   supplierPay: z.enum(["unpaid", "bank", "partner", "portal"]).catch("unpaid"), // has the supplier been paid, and how
   supplierAccount: z.string().optional(),
   supplierPartnerId: z.string().optional(),
@@ -63,6 +64,46 @@ const SaleSchema = z.object({
   details: z.string().max(4000).optional(),
 });
 
+export type PayLine = { amount: number; method: "cash" | "mada" | "card" | "transfer"; account: string | null; cashHolder: string | null; reference: string | null };
+const PAY_METHODS = new Set(["cash", "mada", "card", "transfer"]);
+type RawPayLine = { amount?: unknown; method?: unknown; account?: unknown; cashHolder?: unknown; reference?: unknown };
+
+/**
+ * Turn the sale form's split-receipt lines (or the legacy single paidNow/method/account) into validated
+ * payment lines, all amounts in halalas. Each non-cash line must name a real bank; blank lines are dropped.
+ */
+async function resolvePayLines(v: { payments?: string; paidNow: number; method: "cash" | "mada" | "card" | "transfer"; account?: string; cashHolder?: string }, paymentRef: string | null)
+  : Promise<{ ok: true; lines: PayLine[]; paidNow: number } | { ok: false; error: string; field?: string }> {
+  let raw: { amountH: number; method: string; account: string | null; cashHolder: string | null; reference: string | null }[];
+  if (v.payments) {
+    let arr: unknown;
+    try { arr = JSON.parse(v.payments); } catch { return { ok: false, error: "Something went wrong with the payment split. Reload and try again", field: "paidNow" }; }
+    if (!Array.isArray(arr)) arr = [];
+    raw = [];
+    for (const it of arr as RawPayLine[]) {
+      let amountH = 0;
+      try { amountH = toHalalas(typeof it.amount === "number" ? String(it.amount) : String(it.amount ?? "0")); } catch { return { ok: false, error: "Enter a valid amount for each payment", field: "paidNow" }; }
+      if (amountH <= 0) continue; // a blank split line is simply ignored
+      raw.push({ amountH, method: String(it.method ?? ""), account: it.account ? String(it.account) : null, cashHolder: it.cashHolder ? String(it.cashHolder) : null, reference: it.reference ? String(it.reference).slice(0, 60) : null });
+    }
+  } else {
+    raw = v.paidNow > 0 ? [{ amountH: v.paidNow, method: v.method, account: v.account ?? null, cashHolder: v.cashHolder ?? null, reference: paymentRef }] : [];
+  }
+  if (raw.length > 10) return { ok: false, error: "Too many payment splits", field: "paidNow" };
+  const lines: PayLine[] = [];
+  for (const r of raw) {
+    if (!PAY_METHODS.has(r.method)) return { ok: false, error: "Choose a payment method for each receipt", field: "paidNow" };
+    const method = r.method as PayLine["method"];
+    let account: string | null = null;
+    if (method !== "cash") {
+      if (!r.account || !(await isValidAccount(r.account))) return { ok: false, error: "Choose which bank received each card/transfer payment", field: "account" };
+      account = r.account;
+    }
+    lines.push({ amount: r.amountH, method, account, cashHolder: method === "cash" ? r.cashHolder : null, reference: r.reference });
+  }
+  return { ok: true, lines, paidNow: lines.reduce((s, l) => s + l.amount, 0) };
+}
+
 export async function createSale(_: ActionState, fd: FormData): Promise<ActionState> {
   const u = await requireUser();
   if (!can(u, "sales.create")) return { error: "You can't create sales" };
@@ -80,10 +121,11 @@ export async function createSale(_: ActionState, fd: FormData): Promise<ActionSt
   }
   const passengers = travellers.map((x) => x.name).filter(Boolean).join(", ").slice(0, 1000);
   const tickets = ticketsFrom(fd);
-  if (v.paidNow < 0 || v.paidNow > v.sellPrice) return { error: "Amount paid can't be more than the selling price", fields: { paidNow: "x" } };
-  // A receiving bank is recorded only when money is actually taken now by bank (not cash, not pay-later).
-  const takingBankPayment = v.paidNow > 0 && v.method !== "cash";
-  if (takingBankPayment && !(v.account && await isValidAccount(v.account))) return { error: "Choose which bank received the payment", fields: { account: "x" } };
+  // Payment(s) received now — one receipt, or a split across methods/banks. Each non-cash line names a bank.
+  const pay = await resolvePayLines(v, optStr(fd, "paymentRef")?.slice(0, 60) ?? null);
+  if (!pay.ok) return { error: pay.error, fields: pay.field ? { [pay.field]: "x" } : undefined };
+  const paidNow = pay.paidNow;
+  if (paidNow > v.sellPrice) return { error: "Amount received can't be more than the selling price", fields: { paidNow: "x" } };
   if (v.serviceType === "flight" && !v.pnr) return { error: "Flights need a PNR", fields: { pnr: "x" } };
   // Non-flight services: the server builds the description from the structured answers.
   let details: Record<string, unknown> | null = null;
@@ -128,12 +170,12 @@ export async function createSale(_: ActionState, fd: FormData): Promise<ActionSt
       if (!client) throw new Error("Choose a client or add a new one");
 
       const channel = client.type === "retail" ? "retail" : "corporate"; // for reporting and issuing scope
-      // Record the receiving bank only when a non-cash payment is actually taken now (validated above). Pay-later
-      // and cash receipts don't land in a company bank, so the booking keeps no account until a payment is recorded.
-      const receivedAccount = takingBankPayment ? v.account! : null;
+      // The booking's account is the first bank a payment landed in (shown as "Received in …"); null when nothing
+      // was received, or everything came in as cash. The full set of banks lives on the individual payment rows.
+      const receivedAccount = pay.lines.find((l) => l.account)?.account ?? null;
       const acctNames = await accountNames();
       const bdate = businessDate(new Date(), s.closeHour);
-      const unpaid = v.sellPrice - v.paidNow;
+      const unpaid = v.sellPrice - paidNow;
 
       // Governance: who may extend credit for the unpaid part?
       let needsCredit = false;
@@ -172,23 +214,28 @@ export async function createSale(_: ActionState, fd: FormData): Promise<ActionSt
       await audit(tx, { actorId: u.id, action: "booking.created", entityType: "booking", entityId: b.id, entityRef: ref,
         summary: `Created ${ref} · ${travellers.length > 1 ? `${travellers.length} × ` : ""}${passengers}${v.description ? ` · ${v.description}` : ""} · sell ${sar(v.sellPrice)}, margin ${sar(v.sellPrice - v.netCost)}` });
 
-      if (v.paidNow > 0) {
-        // Cash doesn't land in a bank: it's realised on receipt and held by a staff member. We store the
-        // sentinel account "cash" (never counted toward a bank balance), clear it immediately, and record
-        // who holds it. Everything else lands in the chosen bank and waits to clear as before.
-        const isCash = v.method === "cash";
-        let cashHolder: string | null = null;
-        if (isCash) {
-          cashHolder = u.id;
-          if (v.cashHolder && isUuid(v.cashHolder) && v.cashHolder !== u.id) {
-            const [h] = await tx.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.id, v.cashHolder), eq(schema.users.active, true)));
-            if (h) cashHolder = h.id;
+      if (pay.lines.length) {
+        // One or more receipts taken now, possibly split across methods/banks. Cash doesn't land in a bank: it's
+        // realised on receipt, stored under the sentinel account "cash", cleared at once and held by a staff
+        // member; everything else lands in its chosen bank and waits to clear. Each line is its own payment row.
+        const parts: string[] = [];
+        for (const line of pay.lines) {
+          const isCash = line.method === "cash";
+          let holder: string | null = null;
+          if (isCash) {
+            holder = u.id;
+            if (line.cashHolder && isUuid(line.cashHolder) && line.cashHolder !== u.id) {
+              const [h] = await tx.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.id, line.cashHolder), eq(schema.users.active, true)));
+              if (h) holder = h.id;
+            }
           }
+          const payAccount = isCash ? "cash" : line.account!;
+          await tx.insert(schema.payments).values({ bookingId: b.id, clientId: client.id, account: payAccount, method: line.method, amount: line.amount, reference: line.reference, businessDate: bdate, clearedOn: isCash ? bdate : null, cashHolder: holder, recordedBy: u.id });
+          const holderName = holder ? (await tx.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, holder)))[0]?.name : null;
+          parts.push(isCash ? `${sar(line.amount)} cash${holderName ? ` · ${holderName}` : ""}` : `${sar(line.amount)} ${line.method} → ${acctNames[payAccount] ?? payAccount}`);
         }
-        const payAccount = isCash ? "cash" : receivedAccount!;
-        await tx.insert(schema.payments).values({ bookingId: b.id, clientId: client.id, account: payAccount, method: v.method, amount: v.paidNow, reference: v.paymentRef || null, businessDate: bdate, clearedOn: isCash ? bdate : null, cashHolder, recordedBy: u.id });
-        const holderName = cashHolder ? (await tx.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, cashHolder)))[0]?.name : null;
-        await audit(tx, { actorId: u.id, action: "payment.recorded", entityType: "booking", entityId: b.id, entityRef: ref, summary: isCash ? `Received ${sar(v.paidNow)} in cash${holderName ? ` · held by ${holderName}` : ""}` : `Received ${sar(v.paidNow)} by ${v.method} into ${acctNames[payAccount] ?? payAccount}` });
+        await audit(tx, { actorId: u.id, action: "payment.recorded", entityType: "booking", entityId: b.id, entityRef: ref,
+          summary: pay.lines.length === 1 ? `Received ${parts[0]}` : `Received ${sar(paidNow)}: ${parts.join(" + ")}` });
       }
       if (v.note) {
         await tx.insert(schema.remarks).values({ entityType: "booking", entityId: b.id, userId: u.id, body: v.note });
