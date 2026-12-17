@@ -79,6 +79,9 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
   const [issueNow, setIssueNow] = useState(true);
   const [account, setAccount] = useState<string>(""); // no bank preselected — chosen only when money is received now
   const [cashHolder, setCashHolder] = useState<string>(myUserId);
+  const [ref0, setRef0] = useState(""); // reference for the first receipt
+  // Extra receipts when the amount is paid from more than one source (e.g. half card, half cash).
+  const [splits, setSplits] = useState<{ amount: string; method: string; account: string; cashHolder: string }[]>([]);
   const [supplierPay, setSupplierPay] = useState("unpaid");
   const [supplierAccount, setSupplierAccount] = useState<string>(defaultAccount);
   const [supplierPortalId, setSupplierPortalId] = useState<string>(portals[0]?.id ?? "");
@@ -98,7 +101,16 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
   const isRetail = ctype === "retail";
   const netH = toH(net), sellH = toH(sell);
   const paidH = paid === null ? (isRetail || ctype === null ? sellH : 0) : toH(paid);
-  const unpaid = Math.max(0, sellH - paidH);
+  const splitsH = splits.reduce((s, x) => s + toH(x.amount), 0);
+  const receivedH = paidH + splitsH;           // total taken now across every receipt line
+  const unpaid = Math.max(0, sellH - receivedH);
+  // The receiving-bank label in the summary: the one bank for a single receipt, or "Split" across several.
+  const banksUsed = [...new Set([...(paidH > 0 && method !== "cash" && account ? [account] : []), ...splits.filter((s) => toH(s.amount) > 0 && s.method !== "cash" && s.account).map((s) => s.account)])];
+  // The split receipt lines, serialised for the server (first line = the primary amount/method/bank).
+  const payJson = JSON.stringify([
+    ...(paidH > 0 ? [{ amount: String(paidH / 100), method, account: method === "cash" ? undefined : account, cashHolder: method === "cash" ? cashHolder : undefined, reference: ref0 || undefined }] : []),
+    ...splits.flatMap((s) => (toH(s.amount) > 0 ? [{ amount: s.amount, method: s.method, account: s.method === "cash" ? undefined : s.account, cashHolder: s.method === "cash" ? s.cashHolder : undefined }] : [])),
+  ]);
   const margin = sellH - netH;
   const marginBps = sellH ? Math.round((margin / sellH) * 10000) : 0;
   const marginTone = !sellH ? "idle" : margin < 0 ? "bad" : marginBps < targetBps ? "warn" : "ok";
@@ -312,12 +324,12 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
 
         <Step n={4} title={t("Payment & issuing")} done={!!ctype && sellH > 0}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Received now")}</span>
-              <div className="relative" dir="ltr"><input name="paidNow" inputMode="decimal" value={paid ?? (paidH ? show(paidH).replace(/,/g, "") : "0")} onChange={(e) => setPaid(e.target.value)} className="field h-12 pe-14 text-[17px] num" dir="ltr" />
+            <label><span className="mb-1.5 block text-[12.5px] text-ink-3">{splits.length ? t("Received now · first source") : t("Received now")}</span>
+              <div className="relative" dir="ltr"><input inputMode="decimal" value={paid ?? (paidH ? show(paidH).replace(/,/g, "") : "0")} onChange={(e) => setPaid(e.target.value)} className="field h-12 pe-14 text-[17px] num" dir="ltr" />
                 <span className="absolute end-4 top-1/2 -translate-y-1/2 text-[12px] text-ink-3">SAR</span></div>
               <span className="mt-1.5 flex gap-2 text-[12px]">
-                <button type="button" onClick={() => setPaid(show(sellH).replace(/,/g, ""))} className="text-ink-3 underline-offset-2 hover:text-ink hover:underline">{t("Full amount")}</button>
-                <button type="button" onClick={() => setPaid("0")} className="text-ink-3 underline-offset-2 hover:text-ink hover:underline">{t("Pay later")}</button>
+                <button type="button" onClick={() => { setPaid(show(sellH).replace(/,/g, "")); setSplits([]); }} className="text-ink-3 underline-offset-2 hover:text-ink hover:underline">{t("Full amount")}</button>
+                <button type="button" onClick={() => { setPaid("0"); setSplits([]); }} className="text-ink-3 underline-offset-2 hover:text-ink hover:underline">{t("Pay later")}</button>
               </span></label>
             <div><span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Method")}</span>
               <div className="grid grid-cols-4 gap-1 rounded-full bg-sunken p-1">
@@ -325,12 +337,11 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
                   <button key={m.k} type="button" onClick={() => setMethod(m.k)} className={cx("h-10 rounded-full text-[13px] transition", method === m.k ? "bg-ink text-bg" : "text-ink-3 hover:text-ink")}>{t(m.label)}</button>
                 ))}
               </div>
-              <input type="hidden" name="method" value={method} />
-              <input name="paymentRef" className="field mt-2 h-10" placeholder={t("Receipt / transfer ref (optional)")} dir="ltr" />
+              <input value={ref0} onChange={(e) => setRef0(e.target.value)} className="field mt-2 h-10" placeholder={t("Receipt / transfer ref (optional)")} dir="ltr" />
             </div>
           </div>
 
-          {/* Where the money lands is only asked when money is actually received now. Pay-later keeps no bank. */}
+          {/* Where the first receipt lands — only asked when money is received now. Pay-later keeps no bank. */}
           {paidH <= 0 ? (
             <p className="mt-4 text-[12px] text-ink-3">{t("No payment now — you'll choose which bank received it when you record a payment later.")}</p>
           ) : method === "cash" ? (
@@ -353,6 +364,42 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
               <input type="hidden" name="account" value={account} />
             </div>
           )}
+          <input type="hidden" name="method" value={method} />
+
+          {/* Split the amount across more than one source (e.g. half card, half cash). */}
+          {splits.map((s, i) => {
+            const set = (patch: Partial<typeof s>) => setSplits((arr) => arr.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+            return (
+              <div key={i} className="mt-3 flex flex-wrap items-end gap-2 rounded-2xl bg-surface-2 p-3 ring-1 ring-line animate-rise">
+                <label className="min-w-[110px] flex-1"><span className="mb-1 block text-[11.5px] text-ink-3">{t("Also received")}</span>
+                  <input inputMode="decimal" value={s.amount} onChange={(e) => set({ amount: e.target.value })} className="field h-10 num" dir="ltr" placeholder="0.00" /></label>
+                <label><span className="mb-1 block text-[11.5px] text-ink-3">{t("Method")}</span>
+                  <select value={s.method} onChange={(e) => set({ method: e.target.value })} className="field h-10 w-auto">
+                    {METHODS.map((m) => <option key={m.k} value={m.k}>{t(m.label)}</option>)}</select></label>
+                {s.method === "cash" ? (
+                  <label className="min-w-[140px] flex-1"><span className="mb-1 block text-[11.5px] text-ink-3">{t("Held by")}</span>
+                    <select value={s.cashHolder} onChange={(e) => set({ cashHolder: e.target.value })} className="field h-10">
+                      {sellers.map((x) => <option key={x.id} value={x.id}>{x.name}{x.id === myUserId ? ` (${t("me")})` : ""}</option>)}</select></label>
+                ) : (
+                  <label className="min-w-[140px] flex-1"><span className="mb-1 block text-[11.5px] text-ink-3">{t("Bank")} <span className="text-gold-2">*</span></span>
+                    <select value={s.account} onChange={(e) => set({ account: e.target.value })} className="field h-10">
+                      <option value="">{t("Choose…")}</option>
+                      {accounts.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}</select></label>
+                )}
+                <button type="button" onClick={() => setSplits((arr) => arr.filter((_, j) => j !== i))} className="grid size-10 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-sunken hover:text-bad" aria-label={t("Remove")}><X className="size-4" /></button>
+              </div>
+            );
+          })}
+          {paidH > 0 && (
+            <button type="button" onClick={() => setSplits((arr) => [...arr, { amount: unpaid > 0 ? show(unpaid).replace(/,/g, "") : "", method: "card", account: "", cashHolder: myUserId }])}
+              className="mt-3 inline-flex items-center gap-1.5 text-[12.5px] text-ink-3 transition hover:text-ink">+ {t("Add another payment source")}</button>
+          )}
+
+          {receivedH > sellH && sellH > 0 && <p className="mt-2 text-[12px] text-bad">{t("The amounts received add up to more than the selling price — lower one of them.")}</p>}
+          {splits.length > 0 && receivedH <= sellH && <p className="mt-2 text-[12px] text-ink-3">{t("Received {r} across {n} sources · {o} still owed", { r: show(receivedH), n: splits.length + (paidH > 0 ? 1 : 0), o: show(unpaid) })}</p>}
+
+          <input type="hidden" name="paidNow" value={String(receivedH / 100)} />
+          <input type="hidden" name="payments" value={payJson} />
 
           <div className="mt-4">
             <span className="mb-1.5 block text-[12.5px] text-ink-3">{t("Sold by")}</span>
@@ -396,7 +443,7 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
         <div className="night relative overflow-hidden rounded-card p-6">
           <div className="night-grid pointer-events-none absolute inset-0 opacity-40" />
           <div className="relative">
-            <div className="flex items-center justify-between text-[12.5px] text-tile-ink-3"><span>{t("Summary")}</span>{paidH > 0 && method !== "cash" && account && <span>{t("Received in {a}", { a: accountName(account) })}</span>}</div>
+            <div className="flex items-center justify-between text-[12.5px] text-tile-ink-3"><span>{t("Summary")}</span>{banksUsed.length === 1 ? <span>{t("Received in {a}", { a: accountName(banksUsed[0]) })}</span> : banksUsed.length > 1 ? <span>{t("Received in {a} +{n}", { a: accountName(banksUsed[0]), n: banksUsed.length - 1 })}</span> : null}</div>
             <div className="mt-4 min-h-[44px]">
               <div className="truncate text-[18px] font-[420]">{client?.name ?? newClient?.name ?? <span className="text-tile-ink-3">{t("No client yet")}</span>}</div>
               <div className="truncate text-[13px] text-tile-ink-3">{count > 1 && <span className="num">{count} × </span>}{pax || "—"} {pnr && <span dir="ltr">· {pnr}</span>}</div>
@@ -415,7 +462,7 @@ export function SaleForm({ clients, targetBps, canIssueAll, creditDualLimit, sho
             </div>
 
             <dl className="mt-6 space-y-2.5 border-t border-tile-line pt-5 text-[13.5px]">
-              {[[t("Selling price"), sellH], [t("Net cost"), netH], [t("Received now"), Math.min(paidH, sellH)], [t("Still owed"), unpaid]].map(([k, v]) => (
+              {[[t("Selling price"), sellH], [t("Net cost"), netH], [t("Received now"), Math.min(receivedH, sellH)], [t("Still owed"), unpaid]].map(([k, v]) => (
                 <div key={k as string} className="flex justify-between"><dt className="text-tile-ink-3">{k}</dt><dd className="num" dir="ltr">{show(v as number)}</dd></div>
               ))}
             </dl>
