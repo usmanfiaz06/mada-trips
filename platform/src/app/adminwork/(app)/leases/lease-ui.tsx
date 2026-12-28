@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Plus, Upload } from "lucide-react";
+import { Plus, Upload, X } from "lucide-react";
 import { useT } from "@/lib/i18n/client";
 import { ActionForm, SubmitButton } from "@/components/client";
 import { Field, Input, Select, cx } from "@/components/ui";
@@ -9,20 +9,42 @@ import { paySupplierAction, billClientAction, addEventAction, addLeasePartner } 
 
 type Acct = { value: string; label: string };
 
-export function PaySupplierForm({ leaseId, accounts, today, suggestMonths }: { leaseId: string; accounts: Acct[]; today: string; suggestMonths: number }) {
+const toH = (s: string) => { const n = Number(String(s).replace(/,/g, "")); return Number.isFinite(n) ? Math.round(n * 100) : 0; };
+
+export function PaySupplierForm({ leaseId, accounts, staff, today, suggestMonths }: { leaseId: string; accounts: Acct[]; staff: Acct[]; today: string; suggestMonths: number }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [sources, setSources] = useState<{ account: string; amount: string }[]>([{ account: accounts[0]?.value ?? "", amount: "" }]);
+  const sourcesJson = JSON.stringify(sources.filter((s) => toH(s.amount) > 0).map((s) => ({ account: s.account, amount: s.amount })));
+  const total = sources.reduce((a, s) => a + toH(s.amount), 0);
   if (!open) return <button onClick={() => setOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-[13px] text-bg hover:opacity-90"><Plus className="size-3.5" />{t("Record payment")}</button>;
   return (
     <ActionForm action={paySupplierAction} resetOnOk className="mt-2 rounded-2xl bg-surface-2 p-3.5">
       <input type="hidden" name="leaseId" value={leaseId} />
+      <input type="hidden" name="sources" value={sourcesJson} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t("Months paid")} hint={t("more than 1 = advance")}><Input name="months" defaultValue={String(Math.max(1, suggestMonths))} inputMode="numeric" dir="ltr" /></Field>
-        <Field label={t("Amount (SAR)")}><Input name="amount" inputMode="decimal" dir="ltr" placeholder="0.00" /></Field>
-        <Field label={t("From which bank?")}><Select name="account" options={accounts} /></Field>
-        <Field label={t("Date")}><Input type="date" name="date" defaultValue={today} max={today} /></Field>
-        <Field label={t("Reference")} className="sm:col-span-2"><Input name="reference" dir="ltr" placeholder={t("transfer ref (optional)")} /></Field>
+        <Field label={t("Who paid?")}><Select name="paidBy" options={[{ value: "", label: t("— who made the payment —") }, ...staff]} /></Field>
       </div>
+      <p className="mt-3 mb-1 text-[12px] text-ink-3">{t("Paid from")}</p>
+      {sources.map((s, i) => {
+        const set = (patch: Partial<typeof s>) => setSources((arr) => arr.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+        return (
+          <div key={i} className="mb-2 flex items-end gap-2">
+            <label className="min-w-[120px] flex-1"><span className="mb-1 block text-[11.5px] text-ink-3">{t("Amount (SAR)")}</span>
+              <Input value={s.amount} onChange={(e) => set({ amount: e.target.value })} inputMode="decimal" dir="ltr" placeholder="0.00" /></label>
+            <label className="min-w-[140px] flex-1"><span className="mb-1 block text-[11.5px] text-ink-3">{t("From bank")}</span>
+              <Select value={s.account} onChange={(e) => set({ account: e.target.value })} options={accounts} /></label>
+            {sources.length > 1 && <button type="button" onClick={() => setSources((arr) => arr.filter((_, j) => j !== i))} className="grid size-10 shrink-0 place-items-center rounded-full text-ink-3 hover:text-bad" aria-label={t("Remove")}><X className="size-4" /></button>}
+          </div>
+        );
+      })}
+      <button type="button" onClick={() => setSources((arr) => [...arr, { account: accounts[0]?.value ?? "", amount: "" }])} className="text-[12.5px] text-ink-3 hover:text-ink">+ {t("Add another account")}</button>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <Field label={t("Date")}><Input type="date" name="date" defaultValue={today} max={today} /></Field>
+        <Field label={t("Reference")}><Input name="reference" dir="ltr" placeholder={t("transfer ref (optional)")} /></Field>
+      </div>
+      {total > 0 && <p className="mt-2 text-[12px] text-ink-3">{t("Total paid")}: <span className="num" dir="ltr">{(total / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> SAR</p>}
       <div className="mt-2 flex items-center gap-2">
         <SubmitButton size="sm" variant="primary">{t("Record payment")}</SubmitButton>
         <button type="button" onClick={() => setOpen(false)} className="text-[13px] text-ink-3 hover:text-ink">{t("Cancel")}</button>

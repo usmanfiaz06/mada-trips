@@ -58,8 +58,19 @@ export async function editLeasePartner(_: ActionState, fd: FormData): Promise<Ac
 export async function paySupplierAction(_: ActionState, fd: FormData): Promise<ActionState> {
   const u = await requirePerm("leases.manage");
   const leaseId = str(fd, "leaseId");
+  // One or more sources: a JSON array [{account, amount}], else the single account/amount fields.
+  let sources: { account: string; amount: number }[] = [];
+  const raw = optStr(fd, "sources");
+  if (raw) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) sources = arr.map((s: { account?: unknown; amount?: unknown }) => ({ account: String(s.account ?? ""), amount: s.amount ? Math.max(0, toHalalas(String(s.amount))) : 0 })).filter((s) => s.amount > 0);
+    } catch { return { error: "Something went wrong with the payment split. Reload and try again" }; }
+  } else {
+    const a = amt(fd, "amount"); if (a > 0) sources = [{ account: str(fd, "account"), amount: a }];
+  }
   try {
-    await paySupplier(leaseId, { months: intOf(fd, "months", 1), amount: amt(fd, "amount"), account: str(fd, "account"), date: optStr(fd, "date") || riyadhDate(), reference: optStr(fd, "reference"), note: optStr(fd, "note") }, u.id);
+    await paySupplier(leaseId, { months: intOf(fd, "months", 1), sources, paidBy: optStr(fd, "paidBy") ?? null, date: optStr(fd, "date") || riyadhDate(), reference: optStr(fd, "reference"), note: optStr(fd, "note") }, u.id);
   } catch (e) { return toState(e); }
   revalidatePath(`/adminwork/leases/${leaseId}`); revalidatePath("/adminwork", "layout");
   return { ok: "Payment recorded" };

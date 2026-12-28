@@ -26,6 +26,7 @@ const hrefFor = (f: OpsFinding): string | null => {
   if (f.linkType === "booking") return `/adminwork/sales/${f.linkId}`;
   if (f.linkType === "client") return `/adminwork/clients/${f.linkId}`;
   if (f.linkType === "import") return `/adminwork/imports/${f.linkId}`;
+  if (f.linkType === "lease") return `/adminwork/leases/${f.linkId}`;
   if (f.linkType === "close") return `/adminwork/close`;
   return null;
 };

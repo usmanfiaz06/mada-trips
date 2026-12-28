@@ -9,6 +9,7 @@ import { getSettings } from "./settings";
 import { receivables, payables, collections } from "./finance";
 import { pendingSupplierRefunds } from "./refunds";
 import { tryAutoConfirm } from "./imports";
+import { leaseReminders } from "./leases";
 
 export type OpsSeverity = "urgent" | "warn" | "info";
 export type OpsFinding = { kind: string; severity: OpsSeverity; title: string; detail: string; linkType?: string; linkId?: string; amount?: number };
@@ -72,6 +73,11 @@ export async function buildFindings(q: typeof db | Tx = db): Promise<OpsFinding[
   // 7. Supplier refunds we're still waiting on.
   const refunds = await pendingSupplierRefunds(q);
   for (const rf of refunds.slice(0, CAP)) out.push({ kind: "supplier_refund", severity: rf.overdue ? "warn" : "info", title: `Supplier refund due · ${rf.bookingRef}`, detail: `SAR ${sar(rf.amount)} from ${rf.supplier ?? "supplier"}${rf.dueDate ? ` (due ${rf.dueDate})` : ""}`, linkType: "booking", linkId: rf.bookingId, amount: rf.amount });
+
+  // 8. Vehicle leases: supplier payments due/overdue, and istimaras about to expire.
+  const { supplierDue, istimara } = await leaseReminders(q);
+  for (const d of supplierDue.slice(0, CAP)) out.push({ kind: "lease_due", severity: d.overdue ? "urgent" : "warn", title: `Lease payment due · ${d.ref}`, detail: `Pay ${d.supplier ?? "the partner"} SAR ${sar(d.amount)}${d.date ? ` (${d.overdue ? "overdue since" : "due"} ${d.date})` : ""}`, linkType: "lease", linkId: d.id, amount: d.amount });
+  for (const i of istimara.slice(0, CAP)) out.push({ kind: "lease_istimara", severity: i.expired ? "urgent" : "warn", title: `Istimara ${i.expired ? "expired" : "expiring"} · ${i.ref}`, detail: `${i.plate ?? "Vehicle"} registration ${i.expired ? "expired" : "expires"} ${i.expiry}`, linkType: "lease", linkId: i.id });
 
   return out;
 }
