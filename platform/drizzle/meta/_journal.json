@@ -288,6 +288,13 @@
       "when": 1790851578234,
       "tag": "0040_lease_payments_split",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798453840376,
+      "tag": "0041_lease_auto_bill",
+      "breakpoints": true
     }
   ]
 }

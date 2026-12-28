@@ -101,11 +101,16 @@ export default async function LeaseDetail({ params }: { params: Promise<{ id: st
             [t("Term"), `${l.clientTermMonths} ${t("months")}`],
             [t("Pays within"), `${l.clientBillOffsetDays} ${t("days")}`],
             [t("Billed through"), `${t("month")} ${l.clientBilledThroughMonth} / ${l.clientTermMonths}`],
+            [t("Auto-bill"), <Badge key="ab" tone={l.autoBill ? "ok" : "neutral"} dot>{l.autoBill ? t("On") : t("Off")}</Badge>],
+            [t("Next bill"), clientBilledFull ? <span key="nb" className="text-ink-4">{t("fully billed")}</span> : l.nextClientBill?.date ? <span key="nb" className={cx(l.clientDueMonths > 0 ? "font-medium text-warn" : "text-ink")}>{fmtDate(l.nextClientBill.date, L)}{l.clientDueMonths > 0 ? ` · ${l.clientDueMonths} ${t("due")}` : ""}</span> : <span key="nb" className="text-ink-4">{t("set a start date")}</span>],
             [t("Margin / mo"), <span key="mg" className={cx("num", l.clientMonthly - l.supplierMonthly < 0 ? "text-bad" : "text-ink")} dir="ltr">{sar(l.clientMonthly - l.supplierMonthly)}</span>],
           ]} />
           <div className="mt-3">
             <BillClientButton leaseId={l.id} disabled={!l.clientId || l.clientMonthly <= 0 || clientBilledFull}
               label={!l.clientId ? t("Assign a client to bill") : l.clientMonthly <= 0 ? t("Set a client price to bill") : clientBilledFull ? t("Fully billed") : ""} />
+            {l.autoBill && !clientBilledFull && l.clientId && l.clientMonthly > 0 && (
+              <p className="mt-2 text-[12px] text-ink-4">{l.clientDueMonths > 0 ? t("Auto-bill will raise the months now due on its next run — or bill now.") : t("Auto-bill raises each month when it falls due. You can also bill ahead now.")}</p>
+            )}
           </div>
         </Card>
       </div>

@@ -881,6 +881,7 @@ export const leases = pgTable("leases", {
   clientTermMonths: integer("client_term_months").notNull().default(12),
   clientBillOffsetDays: integer("client_bill_offset_days").notNull().default(30), // "client pays N days later"
   clientBilledThroughMonth: integer("client_billed_through_month").notNull().default(0),
+  autoBill: boolean("auto_bill").notNull().default(true),  // ops agent raises each client month automatically when it falls due
   note: text("note"),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: createdAt(),

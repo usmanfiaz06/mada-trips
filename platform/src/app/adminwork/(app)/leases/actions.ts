@@ -24,6 +24,7 @@ function readLease(fd: FormData): LeaseInput {
     supplierMonthly: amt(fd, "supplierMonthly"), termMonths: intOf(fd, "termMonths", 12), startDate: dateOf(fd, "startDate"), endDate: dateOf(fd, "endDate"),
     supplierBillDay: intOf(fd, "supplierBillDay", 1),
     clientMonthly: amt(fd, "clientMonthly"), clientTermMonths: intOf(fd, "clientTermMonths", 12), clientBillOffsetDays: intOf(fd, "clientBillOffsetDays", 30),
+    autoBill: optStr(fd, "autoBill") === "1",
     status: str(fd, "status") || "active", note: optStr(fd, "note") ?? null,
   };
 }
