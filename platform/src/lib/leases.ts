@@ -41,6 +41,28 @@ export function nextSupplierDue(l: Pick<Lease, "startDate" | "termMonths" | "sup
   return { month: next, date };
 }
 
+/** The anchor date month N of the client sub-lease falls due on: month 1 on the start date, each later month a month on. */
+export function clientMonthAnchor(startDate: string, month: number): string {
+  return addMonthsIso(startDate, month - 1);
+}
+
+/** How many client months have fallen due (their anchor date reached) but aren't billed yet — catches up if behind. */
+export function clientMonthsDue(l: Pick<Lease, "startDate" | "clientId" | "clientMonthly" | "clientTermMonths" | "clientBilledThroughMonth">, today: string): number {
+  if (!l.startDate || !l.clientId || l.clientMonthly <= 0) return 0;
+  let n = 0;
+  for (let m = l.clientBilledThroughMonth + 1; m <= l.clientTermMonths; m++) {
+    if (clientMonthAnchor(l.startDate, m) <= today) n++; else break;
+  }
+  return n;
+}
+
+/** The next client month still to bill and the date it falls due, or null when the term is fully billed. */
+export function nextClientDue(l: Pick<Lease, "startDate" | "clientTermMonths" | "clientBilledThroughMonth">): { month: number; date: string | null } | null {
+  const next = l.clientBilledThroughMonth + 1;
+  if (next > l.clientTermMonths) return null;
+  return { month: next, date: l.startDate ? clientMonthAnchor(l.startDate, next) : null };
+}
+
 export function vehicleLabel(l: Pick<Lease, "make" | "model" | "year" | "plate">): string {
   const name = [l.year, l.make, l.model].filter(Boolean).join(" ").trim();
   return [name || "Vehicle", l.plate ? `(${l.plate})` : ""].filter(Boolean).join(" ");
@@ -83,7 +105,7 @@ export type LeaseInput = {
   plate: string | null; istimara: string | null; istimaraExpiry: string | null; vin: string | null;
   driverName: string | null; driverPhone: string | null; driverIdNo: string | null;
   supplierMonthly: number; termMonths: number; startDate: string | null; endDate: string | null; supplierBillDay: number;
-  clientMonthly: number; clientTermMonths: number; clientBillOffsetDays: number;
+  clientMonthly: number; clientTermMonths: number; clientBillOffsetDays: number; autoBill: boolean;
   status: string; note: string | null;
 };
 
@@ -101,7 +123,7 @@ export async function createLease(input: LeaseInput, actorId: string) {
       driverName: input.driverName?.trim() || null, driverPhone: input.driverPhone?.trim() || null, driverIdNo: input.driverIdNo?.trim() || null,
       supplierMonthly: input.supplierMonthly, termMonths: Math.max(1, input.termMonths), startDate: input.startDate || null, endDate: input.endDate || null,
       supplierBillDay: Math.min(28, Math.max(1, input.supplierBillDay || 1)),
-      clientMonthly: input.clientMonthly, clientTermMonths: Math.max(1, input.clientTermMonths), clientBillOffsetDays: Math.max(0, input.clientBillOffsetDays),
+      clientMonthly: input.clientMonthly, clientTermMonths: Math.max(1, input.clientTermMonths), clientBillOffsetDays: Math.max(0, input.clientBillOffsetDays), autoBill: input.autoBill,
       note: input.note?.trim() || null, createdBy: actorId,
     }).returning();
     await audit(tx, { actorId, action: "lease.created", entityType: "lease", entityId: row.id, entityRef: r, summary: `Opened lease ${r} · ${vehicleLabel(row)}` });
@@ -122,7 +144,7 @@ export async function updateLease(id: string, input: LeaseInput, actorId: string
       driverName: input.driverName?.trim() || null, driverPhone: input.driverPhone?.trim() || null, driverIdNo: input.driverIdNo?.trim() || null,
       supplierMonthly: input.supplierMonthly, termMonths: Math.max(1, input.termMonths), startDate: input.startDate || null, endDate: input.endDate || null,
       supplierBillDay: Math.min(28, Math.max(1, input.supplierBillDay || 1)),
-      clientMonthly: input.clientMonthly, clientTermMonths: Math.max(1, input.clientTermMonths), clientBillOffsetDays: Math.max(0, input.clientBillOffsetDays),
+      clientMonthly: input.clientMonthly, clientTermMonths: Math.max(1, input.clientTermMonths), clientBillOffsetDays: Math.max(0, input.clientBillOffsetDays), autoBill: input.autoBill,
       note: input.note?.trim() || null, updatedAt: new Date(),
     }).where(eq(schema.leases.id, id));
     await audit(tx, { actorId, action: "lease.updated", entityType: "lease", entityId: id, entityRef: input.plate ?? id, summary: `Edited lease` });
@@ -185,6 +207,7 @@ export async function getLease(id: string) {
   const collectedTotal = inv.reduce((a, b) => a + (b.status === "void" ? 0 : b.paid), 0);
   return {
     ...row.l, supplierName: row.supplier, clientName: row.client, events, files, accNames, nextDue: nextSupplierDue(row.l),
+    nextClientBill: nextClientDue(row.l), clientDueMonths: clientMonthsDue(row.l, today),
     paymentGroups: [...groups.values()], invoices: inv, billedTotal, collectedTotal, outstandingTotal: billedTotal - collectedTotal,
   };
 }
@@ -232,7 +255,46 @@ export async function paySupplier(leaseId: string, input: { months: number; sour
 
 /* ───────────── Client billing (raise a sale) ───────────── */
 
-/** Raise one month of the lease to the client as a corporate sale, through the usual credit rules. */
+type ClientRow = typeof schema.clients.$inferSelect;
+
+/**
+ * Raise ONE client month for an already-locked lease row `l`, advancing its billed-through counter both in the
+ * database and on the passed-in object (so a caller can loop to catch up several months). Returns the sale ref.
+ */
+async function raiseClientMonth(tx: Tx, l: Lease, client: ClientRow, rate: number, closeHour: number, actorId: string): Promise<{ ref: string; approvalRef: string | null }> {
+  const month = l.clientBilledThroughMonth + 1;
+  const vat = Math.round(l.clientMonthly * 0.15);
+  const sellPrice = l.clientMonthly + vat;
+  const netCost = l.supplierMonthly + Math.round(l.supplierMonthly * 0.15);
+  const bdate = businessDate(new Date(), closeHour);
+  const exposure = await clientExposure(tx, client.id);
+  const needsCredit = client.type !== "contracted" || exposure + sellPrice > client.creditLimit;
+  const ref = await nextRef(tx, "S", 10000);
+  const [b] = await tx.insert(schema.bookings).values({
+    ref, channel: "corporate", account: null, serviceType: "transport", clientId: client.id,
+    passengers: client.name, paxCount: 1, travellers: [],
+    description: `Lease ${l.ref} · month ${month} of ${l.clientTermMonths} · ${vehicleLabel(l)}`.slice(0, 200),
+    supplier: l.supplierId ? "lease partner" : null, supplierReviewed: true, supplierPaid: true, commissionBps: rate,
+    netCost, sellPrice, vatAmount: vat, status: needsCredit ? "awaiting_credit" : "pending_issue",
+    onCredit: true, dueDate: addDays(bdate, l.clientBillOffsetDays || client.paymentTermsDays || 30), businessDate: bdate, preparedBy: actorId, leaseId: l.id,
+  }).returning();
+  await tx.update(schema.leases).set({ clientBilledThroughMonth: month, updatedAt: new Date() }).where(eq(schema.leases.id, l.id));
+  l.clientBilledThroughMonth = month; // keep the in-memory row in step for a catch-up loop
+  await audit(tx, { actorId, action: "booking.created", entityType: "booking", entityId: b.id, entityRef: ref,
+    summary: `Billed lease ${l.ref} month ${month}/${l.clientTermMonths} as ${ref} · sell ${sar(sellPrice)} incl. VAT` });
+  let approvalRef: string | null = null;
+  if (needsCredit) {
+    const reason = client.type === "contracted"
+      ? `Over contract limit: exposure ${sar(exposure)} + ${sar(sellPrice)} > limit ${sar(client.creditLimit)}`
+      : `Lease billed on credit for a client without a contract`;
+    const req = await createApproval(tx, { kind: "credit", entityType: "booking", entityId: b.id, title: `Credit for ${client.name} · ${ref}`, amount: sellPrice, routeAmount: exposure + sellPrice, reason, requestedBy: actorId });
+    await tx.update(schema.bookings).set({ creditApprovalId: req.id }).where(eq(schema.bookings.id, b.id));
+    approvalRef = req.ref;
+  }
+  return { ref, approvalRef };
+}
+
+/** Raise the next month of the lease to the client as a corporate sale, through the usual credit rules. */
 export async function billClientMonth(leaseId: string, actorId: string) {
   if (!isUuid(leaseId)) throw new Error("Lease not found");
   return db.transaction(async (tx) => {
@@ -243,37 +305,51 @@ export async function billClientMonth(leaseId: string, actorId: string) {
     if (l.clientBilledThroughMonth >= l.clientTermMonths) throw new Error("Every month of this lease is already billed to the client");
     const [client] = await tx.select().from(schema.clients).where(eq(schema.clients.id, l.clientId)).for("update");
     const s = await getSettings(tx);
-    const month = l.clientBilledThroughMonth + 1;
-    const vat = Math.round(l.clientMonthly * 0.15);
-    const sellPrice = l.clientMonthly + vat;
-    const netCost = l.supplierMonthly + Math.round(l.supplierMonthly * 0.15);
-    const bdate = businessDate(new Date(), s.closeHour);
-    const exposure = await clientExposure(tx, client.id);
-    const needsCredit = client.type !== "contracted" || exposure + sellPrice > client.creditLimit;
     const [{ rate }] = await tx.select({ rate: schema.users.commissionBps }).from(schema.users).where(eq(schema.users.id, actorId));
-    const ref = await nextRef(tx, "S", 10000);
-    const [b] = await tx.insert(schema.bookings).values({
-      ref, channel: "corporate", account: null, serviceType: "transport", clientId: client.id,
-      passengers: client.name, paxCount: 1, travellers: [],
-      description: `Lease ${l.ref} · month ${month} of ${l.clientTermMonths} · ${vehicleLabel(l)}`.slice(0, 200),
-      supplier: l.supplierId ? "lease partner" : null, supplierReviewed: true, supplierPaid: true, commissionBps: rate,
-      netCost, sellPrice, vatAmount: vat, status: needsCredit ? "awaiting_credit" : "pending_issue",
-      onCredit: true, dueDate: addDays(bdate, l.clientBillOffsetDays || client.paymentTermsDays || 30), businessDate: bdate, preparedBy: actorId, leaseId,
-    }).returning();
-    await tx.update(schema.leases).set({ clientBilledThroughMonth: month, updatedAt: new Date() }).where(eq(schema.leases.id, leaseId));
-    await audit(tx, { actorId, action: "booking.created", entityType: "booking", entityId: b.id, entityRef: ref,
-      summary: `Billed lease ${l.ref} month ${month}/${l.clientTermMonths} as ${ref} · sell ${sar(sellPrice)} incl. VAT` });
-    let approvalRef: string | null = null;
-    if (needsCredit) {
-      const reason = client.type === "contracted"
-        ? `Over contract limit: exposure ${sar(exposure)} + ${sar(sellPrice)} > limit ${sar(client.creditLimit)}`
-        : `Lease billed on credit for a client without a contract`;
-      const req = await createApproval(tx, { kind: "credit", entityType: "booking", entityId: b.id, title: `Credit for ${client.name} · ${ref}`, amount: sellPrice, routeAmount: exposure + sellPrice, reason, requestedBy: actorId });
-      await tx.update(schema.bookings).set({ creditApprovalId: req.id }).where(eq(schema.bookings.id, b.id));
-      approvalRef = req.ref;
-    }
-    return { ref, approvalRef };
+    return raiseClientMonth(tx, l, client, rate, s.closeHour, actorId);
   });
+}
+
+/**
+ * Unattended monthly billing: for every active lease whose auto-bill is on, raise each client month that has
+ * fallen due but isn't billed yet (catching up if several are owed). Attributed to the lease's creator unless an
+ * actor is given. Honours the global `autoBillLeases` setting. Each lease bills in its own transaction, so one
+ * bad lease never blocks the rest. Returns the sale refs raised.
+ */
+export async function billDueClientMonths(opts: { actorId?: string | null } = {}): Promise<{ billed: number; refs: string[]; leases: number }> {
+  const s0 = await getSettings(db);
+  if (!s0.autoBillLeases) return { billed: 0, refs: [], leases: 0 };
+  const today = riyadhDate();
+  const candidates = await db.select({ id: schema.leases.id }).from(schema.leases).where(and(
+    eq(schema.leases.status, "active"), eq(schema.leases.autoBill, true),
+    sql`${schema.leases.clientId} IS NOT NULL`, sql`${schema.leases.clientMonthly} > 0`,
+    sql`${schema.leases.startDate} IS NOT NULL`, sql`${schema.leases.clientBilledThroughMonth} < ${schema.leases.clientTermMonths}`,
+  ));
+  const refs: string[] = [];
+  let leasesBilled = 0;
+  for (const c of candidates) {
+    try {
+      const raised = await db.transaction(async (tx) => {
+        const [l] = await tx.select().from(schema.leases).where(eq(schema.leases.id, c.id)).for("update");
+        if (!l || l.status !== "active" || !l.autoBill || !l.clientId || l.clientMonthly <= 0 || !l.startDate) return 0;
+        const actor = opts.actorId && isUuid(opts.actorId) ? opts.actorId : l.createdBy;
+        if (!actor) return 0; // no one to attribute the sale to — leave it for a manual bill
+        const [client] = await tx.select().from(schema.clients).where(eq(schema.clients.id, l.clientId)).for("update");
+        if (!client) return 0;
+        const s = await getSettings(tx);
+        const [u] = await tx.select({ rate: schema.users.commissionBps }).from(schema.users).where(eq(schema.users.id, actor));
+        if (!u) return 0;
+        let n = 0;
+        while (l.clientBilledThroughMonth < l.clientTermMonths && clientMonthAnchor(l.startDate, l.clientBilledThroughMonth + 1) <= today && n < 240) {
+          const r = await raiseClientMonth(tx, l, client, u.rate, s.closeHour, actor);
+          refs.push(r.ref); n++;
+        }
+        return n;
+      });
+      if (raised > 0) leasesBilled++;
+    } catch { /* skip this lease; the next run retries it */ }
+  }
+  return { billed: refs.length, refs, leases: leasesBilled };
 }
 
 /* ───────────── Incidents (tickets, repairs, maintenance) ───────────── */
@@ -335,21 +411,25 @@ export async function leaseStaff() {
     .where(and(eq(schema.users.active, true), sql`${schema.users.clientId} IS NULL`)).orderBy(asc(schema.users.name));
 }
 
-/** Reminders for the ops agent: supplier payments due/overdue and istimaras expiring on active leases. */
+/** Reminders for the ops agent: supplier payments due/overdue, client months due but unbilled, and istimaras expiring. */
 export async function leaseReminders(q: typeof db | Tx = db) {
   const today = riyadhDate();
   const soon = addDays(today, 7);
-  const active = await q.select({ l: schema.leases, supplier: schema.leaseSuppliers.name }).from(schema.leases)
+  const active = await q.select({ l: schema.leases, supplier: schema.leaseSuppliers.name, client: schema.clients.name }).from(schema.leases)
     .leftJoin(schema.leaseSuppliers, eq(schema.leaseSuppliers.id, schema.leases.supplierId))
+    .leftJoin(schema.clients, eq(schema.clients.id, schema.leases.clientId))
     .where(eq(schema.leases.status, "active"));
   const supplierDue: { id: string; ref: string; supplier: string | null; amount: number; date: string | null; overdue: boolean }[] = [];
+  const clientDue: { id: string; ref: string; client: string | null; months: number; amount: number; date: string | null }[] = [];
   const istimara: { id: string; ref: string; plate: string | null; expiry: string; expired: boolean }[] = [];
-  for (const { l, supplier } of active) {
+  for (const { l, supplier, client } of active) {
     const due = nextSupplierDue(l);
     if (due?.date && due.date <= soon) supplierDue.push({ id: l.id, ref: l.ref, supplier, amount: l.supplierMonthly, date: due.date, overdue: due.date < today });
+    const cDue = clientMonthsDue(l, today);
+    if (cDue > 0) clientDue.push({ id: l.id, ref: l.ref, client, months: cDue, amount: l.clientMonthly * cDue, date: nextClientDue(l)?.date ?? null });
     if (l.istimaraExpiry && l.istimaraExpiry <= addDays(today, 30)) istimara.push({ id: l.id, ref: l.ref, plate: l.plate, expiry: l.istimaraExpiry, expired: l.istimaraExpiry < today });
   }
-  return { supplierDue, istimara };
+  return { supplierDue, clientDue, istimara };
 }
 
 /** Clients + lease partners for the pickers. */

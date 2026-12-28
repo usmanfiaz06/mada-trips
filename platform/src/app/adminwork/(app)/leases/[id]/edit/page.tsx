@@ -21,7 +21,7 @@ export default async function EditLeasePage({ params }: { params: Promise<{ id: 
     driverName: l.driverName ?? "", driverPhone: l.driverPhone ?? "", driverIdNo: l.driverIdNo ?? "",
     supplierMonthly: amountInput(l.supplierMonthly), termMonths: String(l.termMonths), startDate: l.startDate ?? "", supplierBillDay: String(l.supplierBillDay),
     clientMonthly: amountInput(l.clientMonthly), clientTermMonths: String(l.clientTermMonths), clientBillOffsetDays: String(l.clientBillOffsetDays),
-    note: l.note ?? "",
+    autoBill: l.autoBill, note: l.note ?? "",
   };
   return (
     <>

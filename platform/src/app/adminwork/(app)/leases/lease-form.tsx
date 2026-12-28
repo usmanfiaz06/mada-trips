@@ -10,13 +10,13 @@ export type LeaseFormValues = {
   make: string; model: string; year: string; color: string; plate: string; istimara: string; istimaraExpiry: string; vin: string;
   driverName: string; driverPhone: string; driverIdNo: string;
   supplierMonthly: string; termMonths: string; startDate: string; supplierBillDay: string;
-  clientMonthly: string; clientTermMonths: string; clientBillOffsetDays: string; note: string;
+  clientMonthly: string; clientTermMonths: string; clientBillOffsetDays: string; autoBill: boolean; note: string;
 };
 
 const EMPTY: LeaseFormValues = {
   status: "active", supplierId: "", clientId: "", make: "", model: "", year: "", color: "", plate: "", istimara: "", istimaraExpiry: "", vin: "",
   driverName: "", driverPhone: "", driverIdNo: "", supplierMonthly: "", termMonths: "12", startDate: "", supplierBillDay: "1",
-  clientMonthly: "", clientTermMonths: "12", clientBillOffsetDays: "30", note: "",
+  clientMonthly: "", clientTermMonths: "12", clientBillOffsetDays: "30", autoBill: true, note: "",
 };
 
 export function LeaseForm({ suppliers, clients, value }: { suppliers: Opt[]; clients: Opt[]; value?: Partial<LeaseFormValues> }) {
@@ -76,6 +76,10 @@ export function LeaseForm({ suppliers, clients, value }: { suppliers: Opt[]; cli
             <Field label={t("Term (months)")}><Input name="clientTermMonths" defaultValue={v.clientTermMonths} inputMode="numeric" dir="ltr" /></Field>
             <Field label={t("Client pays within (days)")} hint={t("e.g. 30 = a month later")}><Input name="clientBillOffsetDays" defaultValue={v.clientBillOffsetDays} inputMode="numeric" dir="ltr" /></Field>
           </div>
+          <label className="mt-3 flex items-start gap-2 text-[13px] text-ink-2">
+            <input type="checkbox" name="autoBill" value="1" defaultChecked={v.autoBill} className="mt-0.5 size-4 accent-[var(--gold)]" />
+            <span>{t("Bill the client automatically each month")}<span className="block text-[12px] text-ink-4">{t("The ops agent raises each month's invoice the day it falls due. Leave off to bill by hand.")}</span></span>
+          </label>
         </Card>
       </div>
 

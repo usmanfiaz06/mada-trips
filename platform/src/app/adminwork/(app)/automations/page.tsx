@@ -6,8 +6,8 @@ import { getSettings } from "@/lib/settings";
 import { latestRun, recentRuns, type OpsFinding } from "@/lib/ops-agent";
 import { PageHeader, Card, CardHead, Badge, Empty, Money, type Tone } from "@/components/ui";
 import { SubmitButton } from "@/components/client";
-import { Bot, ArrowRight, CheckCircle2, Zap } from "lucide-react";
-import { runOpsAgentNow, setAutoConfirm } from "./actions";
+import { Bot, ArrowRight, CheckCircle2, Zap, CalendarClock } from "lucide-react";
+import { runOpsAgentNow, setAutoConfirm, setAutoBillLeases } from "./actions";
 
 export const metadata = { title: "Ops agent" };
 
@@ -17,6 +17,9 @@ const GROUPS: { kind: string; label: string }[] = [
   { kind: "thin_margin", label: "Thin / negative margins" },
   { kind: "supplier_unpaid", label: "Supplier costs unpaid" },
   { kind: "supplier_refund", label: "Supplier refunds due" },
+  { kind: "lease_due", label: "Lease payments due" },
+  { kind: "lease_unbilled", label: "Lease months to bill" },
+  { kind: "lease_istimara", label: "Istimara expiring" },
   { kind: "stale_import", label: "Imports waiting" },
   { kind: "close_unverified", label: "Closes to verify" },
 ];
@@ -36,6 +39,7 @@ export default async function Automations() {
   const u = await requirePerm("finance.view");
   const [run, history, s] = await Promise.all([latestRun(), recentRuns(), getSettings()]);
   const autoOn = !!s.autoConfirmImports;
+  const autoBillOn = !!s.autoBillLeases;
   const canManage = can(u, "settings.manage");
   const findings = (run?.findings as OpsFinding[] | undefined) ?? [];
   const byKind = new Map<string, OpsFinding[]>();
@@ -92,6 +96,16 @@ export default async function Automations() {
                 </form>
               ) : <p className="text-[12px] text-ink-4">{t("A director can change this.")}</p>}
             </Card>
+            <Card>
+              <CardHead title={t("Auto-bill lease months")} action={<Badge tone={autoBillOn ? "ok" : "neutral"} dot>{autoBillOn ? t("On") : t("Off")}</Badge>} />
+              <p className="mb-3 flex items-start gap-2 text-[12.5px] text-ink-3"><CalendarClock className="mt-0.5 size-4 shrink-0 text-gold" />{t("When on, each vehicle-lease month is raised as a sale automatically the day it falls due, through the usual credit rules — catching up any months in arrears. Turn a single lease off on its own page. When off, bill each month by hand.")}</p>
+              {canManage ? (
+                <form action={setAutoBillLeases}>
+                  <input type="hidden" name="on" value={autoBillOn ? "0" : "1"} />
+                  <SubmitButton variant={autoBillOn ? "outline" : "primary"} size="sm">{autoBillOn ? t("Turn off") : t("Turn on")}</SubmitButton>
+                </form>
+              ) : <p className="text-[12px] text-ink-4">{t("A director can change this.")}</p>}
+            </Card>
             {run && (
               <Card>
                 <CardHead title={t("Last run")} />
@@ -99,6 +113,7 @@ export default async function Automations() {
                   <div className="flex justify-between"><span className="text-ink-3">{t("When")}</span><span title={fmtDate(run.createdAt, t.locale, true)}>{timeAgo(run.createdAt, t.locale)}</span></div>
                   <div className="flex justify-between"><span className="text-ink-3">{t("Trigger")}</span><span>{run.trigger === "cron" ? t("Scheduled") : t("Manual")}</span></div>
                   {!!(run.stats as Record<string, number>)?.auto_confirmed && <div className="flex justify-between"><span className="text-ink-3">{t("Auto-confirmed")}</span><span>{(run.stats as Record<string, number>).auto_confirmed}</span></div>}
+                  {!!(run.stats as Record<string, number>)?.leases_billed && <div className="flex justify-between"><span className="text-ink-3">{t("Lease months billed")}</span><span>{(run.stats as Record<string, number>).leases_billed}</span></div>}
                   <div className="flex justify-between"><span className="text-ink-3">{t("Findings")}</span><span>{findings.length}</span></div>
                   <div className="flex justify-between"><span className="text-ink-3">{t("Tasks opened")}</span><span>{run.tasksCreated}</span></div>
                 </div>

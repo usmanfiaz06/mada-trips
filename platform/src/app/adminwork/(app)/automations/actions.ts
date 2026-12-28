@@ -25,3 +25,13 @@ export async function setAutoConfirm(fd: FormData) {
   revalidatePath("/adminwork", "layout");
   redirect("/adminwork/automations");
 }
+
+/** Turn automatic monthly client billing of vehicle leases on or off (directors). */
+export async function setAutoBillLeases(fd: FormData) {
+  const u = await requirePerm("settings.manage");
+  const on = String(fd.get("on")) === "1";
+  await db.transaction((tx) => setSetting(tx, "autoBillLeases", on ? 1 : 0, u.id));
+  await flash(on ? "Auto-billing turned on — lease months now invoice themselves when due" : "Auto-billing turned off");
+  revalidatePath("/adminwork", "layout");
+  redirect("/adminwork/automations");
+}
