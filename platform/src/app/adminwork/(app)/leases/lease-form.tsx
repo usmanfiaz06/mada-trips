@@ -8,6 +8,7 @@ type Opt = { id: string; name: string };
 export type LeaseFormValues = {
   id?: string; status: string; supplierId: string; clientId: string;
   make: string; model: string; year: string; color: string; plate: string; istimara: string; istimaraExpiry: string; vin: string;
+  insuranceCompany: string; insurancePolicyNo: string; insuranceExpiry: string;
   driverName: string; driverPhone: string; driverIdNo: string;
   supplierMonthly: string; termMonths: string; startDate: string; supplierBillDay: string;
   clientMonthly: string; clientTermMonths: string; clientBillOffsetDays: string; autoBill: boolean; note: string;
@@ -15,13 +16,15 @@ export type LeaseFormValues = {
 
 const EMPTY: LeaseFormValues = {
   status: "active", supplierId: "", clientId: "", make: "", model: "", year: "", color: "", plate: "", istimara: "", istimaraExpiry: "", vin: "",
+  insuranceCompany: "", insurancePolicyNo: "", insuranceExpiry: "",
   driverName: "", driverPhone: "", driverIdNo: "", supplierMonthly: "", termMonths: "12", startDate: "", supplierBillDay: "1",
   clientMonthly: "", clientTermMonths: "12", clientBillOffsetDays: "30", autoBill: true, note: "",
 };
 
-export function LeaseForm({ suppliers, clients, value }: { suppliers: Opt[]; clients: Opt[]; value?: Partial<LeaseFormValues> }) {
+export function LeaseForm({ suppliers, clients, value, mode = "new" }: { suppliers: Opt[]; clients: Opt[]; value?: Partial<LeaseFormValues>; mode?: "new" | "edit" }) {
   const t = useT();
   const v = { ...EMPTY, ...value };
+  const isEdit = mode === "edit";
   const supplierOpts = [{ value: "", label: t("— choose partner —") }, ...suppliers.map((s) => ({ value: s.id, label: s.name }))];
   const clientOpts = [{ value: "", label: t("— unassigned —") }, ...clients.map((c) => ({ value: c.id, label: c.name }))];
   const statusOpts = ["active", "draft", "ended", "terminated"].map((s) => ({ value: s, label: t(s[0].toUpperCase() + s.slice(1)) }));
@@ -31,18 +34,30 @@ export function LeaseForm({ suppliers, clients, value }: { suppliers: Opt[]; cli
       {v.id && <input type="hidden" name="id" value={v.id} />}
 
       <Card>
-        <h3 className="mb-3 text-[14px] font-medium text-ink">{t("Vehicle")}</h3>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label={t("Make")}><Input name="make" defaultValue={v.make} placeholder="Toyota" /></Field>
-          <Field label={t("Model")}><Input name="model" defaultValue={v.model} placeholder="Land Cruiser" /></Field>
-          <Field label={t("Year")}><Input name="year" defaultValue={v.year} inputMode="numeric" dir="ltr" placeholder="2025" /></Field>
-          <Field label={t("Number plate")}><Input name="plate" defaultValue={v.plate} dir="ltr" placeholder="ABC 1234" /></Field>
-          <Field label={t("Istimara (reg) no.")}><Input name="istimara" defaultValue={v.istimara} dir="ltr" /></Field>
-          <Field label={t("Istimara expiry")}><Input type="date" name="istimaraExpiry" defaultValue={v.istimaraExpiry} /></Field>
-          <Field label={t("Colour")}><Input name="color" defaultValue={v.color} /></Field>
-          <Field label={t("VIN")}><Input name="vin" defaultValue={v.vin} dir="ltr" /></Field>
-          <Field label={t("Status")}><Select name="status" defaultValue={v.status} options={statusOpts} /></Field>
-        </div>
+        <h3 className="mb-3 text-[14px] font-medium text-ink">{isEdit ? t("Lease") : t("Vehicle")}</h3>
+        {isEdit ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label={t("Status")}><Select name="status" defaultValue={v.status} options={statusOpts} /></Field>
+            </div>
+            <p className="mt-3 text-[12px] text-ink-4">{t("The car, drivers and insurance are managed on the lease page — add a substitute, change the driver, or update documents there.")}</p>
+          </>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label={t("Make")}><Input name="make" defaultValue={v.make} placeholder="Toyota" /></Field>
+            <Field label={t("Model")}><Input name="model" defaultValue={v.model} placeholder="Land Cruiser" /></Field>
+            <Field label={t("Year")}><Input name="year" defaultValue={v.year} inputMode="numeric" dir="ltr" placeholder="2025" /></Field>
+            <Field label={t("Number plate")}><Input name="plate" defaultValue={v.plate} dir="ltr" placeholder="ABC 1234" /></Field>
+            <Field label={t("Istimara (reg) no.")}><Input name="istimara" defaultValue={v.istimara} dir="ltr" /></Field>
+            <Field label={t("Istimara expiry")}><Input type="date" name="istimaraExpiry" defaultValue={v.istimaraExpiry} /></Field>
+            <Field label={t("Colour")}><Input name="color" defaultValue={v.color} /></Field>
+            <Field label={t("VIN")}><Input name="vin" defaultValue={v.vin} dir="ltr" /></Field>
+            <Field label={t("Status")}><Select name="status" defaultValue={v.status} options={statusOpts} /></Field>
+            <Field label={t("Insurance company")}><Input name="insuranceCompany" defaultValue={v.insuranceCompany} /></Field>
+            <Field label={t("Insurance policy no.")}><Input name="insurancePolicyNo" defaultValue={v.insurancePolicyNo} dir="ltr" /></Field>
+            <Field label={t("Insurance expiry")}><Input type="date" name="insuranceExpiry" defaultValue={v.insuranceExpiry} /></Field>
+          </div>
+        )}
       </Card>
 
       <Card>
@@ -51,12 +66,15 @@ export function LeaseForm({ suppliers, clients, value }: { suppliers: Opt[]; cli
           <Field label={t("Leased in from (partner)")}><Select name="supplierId" defaultValue={v.supplierId} options={supplierOpts} /></Field>
           <Field label={t("Assigned to client")}><Select name="clientId" defaultValue={v.clientId} options={clientOpts} /></Field>
         </div>
-        <h3 className="mb-3 mt-4 text-[14px] font-medium text-ink">{t("Assigned driver")}</h3>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label={t("Driver name")}><Input name="driverName" defaultValue={v.driverName} /></Field>
-          <Field label={t("Driver phone")}><Input name="driverPhone" defaultValue={v.driverPhone} dir="ltr" /></Field>
-          <Field label={t("Driver ID / iqama")}><Input name="driverIdNo" defaultValue={v.driverIdNo} dir="ltr" /></Field>
-        </div>
+        {!isEdit && <>
+          <h3 className="mb-3 mt-4 text-[14px] font-medium text-ink">{t("First driver")}</h3>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label={t("Driver name")}><Input name="driverName" defaultValue={v.driverName} /></Field>
+            <Field label={t("Driver phone")}><Input name="driverPhone" defaultValue={v.driverPhone} dir="ltr" /></Field>
+            <Field label={t("Driver ID / iqama")}><Input name="driverIdNo" defaultValue={v.driverIdNo} dir="ltr" /></Field>
+          </div>
+          <p className="mt-2 text-[12px] text-ink-4">{t("Add more drivers, licences and expiries on the lease page once it's created.")}</p>
+        </>}
       </Card>
 
       <div className="grid gap-4 lg:grid-cols-2">

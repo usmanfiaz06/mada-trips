@@ -7,7 +7,8 @@ import { toHalalas } from "@/lib/money";
 import { riyadhDate } from "@/lib/dates";
 import { isIsoDate } from "@/lib/security";
 import {
-  createLease, updateLease, createLeaseSupplier, updateLeaseSupplier, paySupplier, billClientMonth, recordEvent, type LeaseInput, type EventInput,
+  createLease, updateLease, createLeaseSupplier, updateLeaseSupplier, paySupplier, billClientMonth, recordEvent,
+  addDriver, endDriver, setPrimaryDriver, changeVehicle, type LeaseInput, type EventInput, type DriverInput, type VehicleInput,
 } from "@/lib/leases";
 
 const amt = (fd: FormData, k: string) => { const v = optStr(fd, k); return v ? Math.max(0, toHalalas(v)) : 0; };
@@ -20,6 +21,7 @@ function readLease(fd: FormData): LeaseInput {
     vehicleId: optStr(fd, "vehicleId") ?? null, portalRequestId: optStr(fd, "portalRequestId") ?? null,
     make: optStr(fd, "make") ?? null, model: optStr(fd, "model") ?? null, year: intOf(fd, "year", 0) || null, color: optStr(fd, "color") ?? null,
     plate: optStr(fd, "plate") ?? null, istimara: optStr(fd, "istimara") ?? null, istimaraExpiry: dateOf(fd, "istimaraExpiry"), vin: optStr(fd, "vin") ?? null,
+    insuranceCompany: optStr(fd, "insuranceCompany") ?? null, insurancePolicyNo: optStr(fd, "insurancePolicyNo") ?? null, insuranceExpiry: dateOf(fd, "insuranceExpiry"),
     driverName: optStr(fd, "driverName") ?? null, driverPhone: optStr(fd, "driverPhone") ?? null, driverIdNo: optStr(fd, "driverIdNo") ?? null,
     supplierMonthly: amt(fd, "supplierMonthly"), termMonths: intOf(fd, "termMonths", 12), startDate: dateOf(fd, "startDate"), endDate: dateOf(fd, "endDate"),
     supplierBillDay: intOf(fd, "supplierBillDay", 1),
@@ -95,8 +97,53 @@ export async function addEventAction(_: ActionState, fd: FormData): Promise<Acti
     ticketNo: optStr(fd, "ticketNo") ?? null, included: str(fd, "included") === "on",
     supplierCost: amt(fd, "supplierCost"), supplierPaid: str(fd, "supplierPaid") === "on", supplierAccount: optStr(fd, "supplierAccount") ?? null,
     clientCharge: amt(fd, "clientCharge"), note: optStr(fd, "note") ?? null,
+    leaseDriverId: optStr(fd, "leaseDriverId") ?? null, leaseVehicleId: optStr(fd, "leaseVehicleId") ?? null,
   };
   try { await recordEvent(leaseId, input, u.id); } catch (e) { return toState(e); }
   revalidatePath(`/adminwork/leases/${leaseId}`); revalidatePath("/adminwork", "layout");
   return { ok: "Incident recorded" };
+}
+
+/* ───────────── Fleet register: drivers & vehicles ───────────── */
+
+export async function addDriverAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requirePerm("leases.manage");
+  const leaseId = str(fd, "leaseId");
+  const input: DriverInput = {
+    name: str(fd, "name"), phone: optStr(fd, "phone") ?? null, idNo: optStr(fd, "idNo") ?? null, idExpiry: dateOf(fd, "idExpiry"),
+    licenseNo: optStr(fd, "licenseNo") ?? null, licenseExpiry: dateOf(fd, "licenseExpiry"), assignedFrom: dateOf(fd, "assignedFrom"),
+    isPrimary: str(fd, "isPrimary") === "1", note: optStr(fd, "note") ?? null,
+  };
+  try { await addDriver(leaseId, input, u.id); } catch (e) { return toState(e); }
+  revalidatePath(`/adminwork/leases/${leaseId}`); revalidatePath("/adminwork", "layout");
+  return { ok: "Driver added" };
+}
+
+export async function endDriverAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requirePerm("leases.manage");
+  const leaseId = str(fd, "leaseId");
+  try { await endDriver(str(fd, "driverId"), u.id); } catch (e) { return toState(e); }
+  revalidatePath(`/adminwork/leases/${leaseId}`); return { ok: "Driver ended" };
+}
+
+export async function setPrimaryDriverAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requirePerm("leases.manage");
+  const leaseId = str(fd, "leaseId");
+  try { await setPrimaryDriver(str(fd, "driverId"), u.id); } catch (e) { return toState(e); }
+  revalidatePath(`/adminwork/leases/${leaseId}`); return { ok: "Primary driver set" };
+}
+
+export async function changeVehicleAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requirePerm("leases.manage");
+  const leaseId = str(fd, "leaseId");
+  const input: VehicleInput = {
+    role: str(fd, "role") || "substitute",
+    make: optStr(fd, "make") ?? null, model: optStr(fd, "model") ?? null, year: intOf(fd, "year", 0) || null, color: optStr(fd, "color") ?? null,
+    plate: optStr(fd, "plate") ?? null, istimara: optStr(fd, "istimara") ?? null, istimaraExpiry: dateOf(fd, "istimaraExpiry"), vin: optStr(fd, "vin") ?? null,
+    insuranceCompany: optStr(fd, "insuranceCompany") ?? null, insurancePolicyNo: optStr(fd, "insurancePolicyNo") ?? null, insuranceExpiry: dateOf(fd, "insuranceExpiry"),
+    assignedFrom: dateOf(fd, "assignedFrom"), reason: optStr(fd, "reason") ?? null, note: optStr(fd, "note") ?? null,
+  };
+  try { await changeVehicle(leaseId, input, u.id); } catch (e) { return toState(e); }
+  revalidatePath(`/adminwork/leases/${leaseId}`); revalidatePath("/adminwork", "layout");
+  return { ok: "Vehicle updated" };
 }

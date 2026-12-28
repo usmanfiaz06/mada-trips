@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Pencil, FileText, Car, User, Building2, Receipt } from "lucide-react";
+import { Pencil, FileText, Car, User, Building2, Receipt, Users } from "lucide-react";
 import { requirePerm } from "@/lib/auth";
 import { getT } from "@/lib/i18n";
 import { getLease, leaseStaff, vehicleLabel } from "@/lib/leases";
@@ -8,9 +8,10 @@ import { accountOptions } from "@/lib/accounts";
 import { fmtDate } from "@/lib/dates";
 import { sar } from "@/lib/money";
 import { Badge, Card, KV, LinkButton, PageHeader, cx } from "@/components/ui";
-import { PaySupplierForm, BillClientButton, AddEventForm, LeaseUploader } from "../lease-ui";
+import { PaySupplierForm, BillClientButton, AddEventForm, LeaseUploader, AddDriverForm, DriverRowActions, ChangeVehicleForm } from "../lease-ui";
 
 const EVENT_LABEL: Record<string, string> = { traffic_ticket: "Traffic ticket", fine: "Fine", repair: "Repair", maintenance: "Maintenance", accident: "Accident", toll: "Toll / Salik", other: "Other" };
+const ROLE_LABEL: Record<string, string> = { primary: "Primary", substitute: "Substitute", replacement: "Replacement" };
 
 export default async function LeaseDetail({ params }: { params: Promise<{ id: string }> }) {
   await requirePerm("leases.manage");
@@ -26,6 +27,14 @@ export default async function LeaseDetail({ params }: { params: Promise<{ id: st
 
   const supplierPaidPct = l.termMonths ? Math.min(100, Math.round((l.supplierPaidThroughMonth / l.termMonths) * 100)) : 0;
   const clientBilledFull = l.clientBilledThroughMonth >= l.clientTermMonths;
+  const soon = l.docSoon;
+  const expClass = (d: string | null) => (d ? (d < todayIso ? "font-medium text-bad" : d <= soon ? "text-warn" : "") : "");
+  const driverName = new Map(l.drivers.map((d) => [d.id, d.name] as const));
+  const vLabel = (v: typeof l.vehicles[number]) => [v.year, v.make, v.model].filter(Boolean).join(" ").trim() || v.plate || t("Vehicle");
+  const vehicleName = new Map(l.vehicles.map((v) => [v.id, `${vLabel(v)}${v.plate ? ` (${v.plate})` : ""}`] as const));
+  const driverOpts = l.activeDrivers.map((d) => ({ value: d.id, label: d.name }));
+  const vehicleOpts = l.vehicles.map((v) => ({ value: v.id, label: `${vehicleName.get(v.id)}${v.assignedTo === null ? ` · ${t("current")}` : ""}` }));
+  const pastVehicles = l.vehicles.map((v) => ({ id: v.id, label: `${vehicleName.get(v.id)} · ${t(ROLE_LABEL[v.role] ?? v.role)}`, make: v.make ?? "", model: v.model ?? "", year: v.year ? String(v.year) : "", color: v.color ?? "", plate: v.plate ?? "", istimara: v.istimara ?? "", istimaraExpiry: v.istimaraExpiry ?? "", vin: v.vin ?? "", insuranceCompany: v.insuranceCompany ?? "", insurancePolicyNo: v.insurancePolicyNo ?? "", insuranceExpiry: v.insuranceExpiry ?? "" }));
 
   return (
     <>
@@ -39,17 +48,64 @@ export default async function LeaseDetail({ params }: { params: Promise<{ id: st
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        {/* Vehicle & driver */}
+        {/* Vehicles (timeline incl. substitutes) */}
         <Card>
-          <h3 className="mb-3 flex items-center gap-2 text-[14px] font-medium text-ink"><Car className="size-4 text-ink-3" />{t("Vehicle & driver")}</h3>
-          <KV cols={2} items={[
-            [t("Plate"), <span key="p" className="num" dir="ltr">{l.plate ?? "—"}</span>],
-            [t("Istimara"), <span key="i" className="num" dir="ltr">{l.istimara ?? "—"}</span>],
-            [t("Istimara expiry"), l.istimaraExpiry ? <span key="e" className={cx(l.istimaraExpiry <= todayIso ? "text-bad" : "")}>{fmtDate(l.istimaraExpiry, L)}</span> : "—"],
-            [t("Colour"), l.color ?? "—"],
-            [t("Driver"), l.driverName ?? "—"],
-            [t("Driver phone"), l.driverPhone ? <span key="dp" className="num" dir="ltr">{l.driverPhone}</span> : "—"],
-          ]} />
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="flex items-center gap-2 text-[14px] font-medium text-ink"><Car className="size-4 text-ink-3" />{t("Vehicles")}</h3>
+            <ChangeVehicleForm leaseId={l.id} today={todayIso} past={pastVehicles} />
+          </div>
+          {l.currentVehicle ? (
+            <KV cols={2} items={[
+              [t("On the road"), <span key="cv">{vehicleName.get(l.currentVehicle.id)} {l.currentVehicle.role !== "primary" && <Badge tone="warn">{t(ROLE_LABEL[l.currentVehicle.role] ?? l.currentVehicle.role)}</Badge>}</span>],
+              [t("Plate"), <span key="p" className="num" dir="ltr">{l.currentVehicle.plate ?? "—"}</span>],
+              [t("Istimara"), <span key="i" className="num" dir="ltr">{l.currentVehicle.istimara ?? "—"}</span>],
+              [t("Istimara expiry"), l.currentVehicle.istimaraExpiry ? <span key="e" className={cx(expClass(l.currentVehicle.istimaraExpiry))}>{fmtDate(l.currentVehicle.istimaraExpiry, L)}</span> : "—"],
+              [t("Insurance"), l.currentVehicle.insuranceCompany ?? "—"],
+              [t("Insurance expiry"), l.currentVehicle.insuranceExpiry ? <span key="ie" className={cx(expClass(l.currentVehicle.insuranceExpiry))}>{fmtDate(l.currentVehicle.insuranceExpiry, L)}</span> : "—"],
+            ]} />
+          ) : <p className="text-[12.5px] text-ink-3">{t("No car on record. Add one above.")}</p>}
+          {l.vehicles.length > 1 && (
+            <div className="mt-3 border-t border-line pt-2">
+              <p className="mb-1 text-[12px] text-ink-3">{t("History")}</p>
+              {l.vehicles.map((v) => (
+                <div key={v.id} className="flex items-center justify-between gap-2 py-1 text-[12px]">
+                  <span className="min-w-0 text-ink-2"><Badge tone={v.assignedTo === null ? "ok" : "neutral"}>{t(ROLE_LABEL[v.role] ?? v.role)}</Badge> <span className="ms-1">{vehicleName.get(v.id)}</span>{v.reason ? <span className="text-ink-4"> · {v.reason}</span> : ""}</span>
+                  <span className="shrink-0 text-ink-4" dir="ltr">{v.assignedFrom ? fmtDate(v.assignedFrom, L) : "—"} → {v.assignedTo ? fmtDate(v.assignedTo, L) : t("now")}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        {/* Drivers roster */}
+        <Card>
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="flex items-center gap-2 text-[14px] font-medium text-ink"><Users className="size-4 text-ink-3" />{t("Drivers")}</h3>
+            <AddDriverForm leaseId={l.id} today={todayIso} />
+          </div>
+          {l.drivers.length === 0 ? <p className="text-[12.5px] text-ink-3">{t("No drivers assigned yet.")}</p>
+            : <div className="divide-y divide-line">
+                {l.drivers.map((d) => {
+                  const ended = d.assignedTo !== null;
+                  return (
+                    <div key={d.id} className={cx("flex flex-wrap items-start justify-between gap-2 py-2", ended && "opacity-60")}>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-[13px] text-ink">
+                          {d.name}
+                          {d.isPrimary && !ended && <Badge tone="ok">{t("Primary")}</Badge>}
+                          {ended && <Badge tone="neutral">{t("Ended")}</Badge>}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-ink-3">
+                          {d.phone && <span dir="ltr">{d.phone}</span>}
+                          {d.idNo && <span>{t("iqama")} <span dir="ltr">{d.idNo}</span>{d.idExpiry && <span className={cx("ms-1", expClass(d.idExpiry))}>· {fmtDate(d.idExpiry, L)}</span>}</span>}
+                          {d.licenseNo && <span>{t("licence")} <span dir="ltr">{d.licenseNo}</span>{d.licenseExpiry && <span className={cx("ms-1", expClass(d.licenseExpiry))}>· {fmtDate(d.licenseExpiry, L)}</span>}</span>}
+                        </div>
+                      </div>
+                      <DriverRowActions leaseId={l.id} driverId={d.id} isPrimary={d.isPrimary} ended={ended} />
+                    </div>
+                  );
+                })}
+              </div>}
         </Card>
 
         {/* Documents */}
@@ -155,7 +211,7 @@ export default async function LeaseDetail({ params }: { params: Promise<{ id: st
         <div className="mb-3 flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-[14px] font-medium text-ink"><Receipt className="size-4 text-ink-3" />{t("Tickets, repairs & incidents")}</h3>
         </div>
-        <AddEventForm leaseId={l.id} accounts={accOpts} today={todayIso} hasClient={!!l.clientId} />
+        <AddEventForm leaseId={l.id} accounts={accOpts} today={todayIso} hasClient={!!l.clientId} drivers={driverOpts} vehicles={vehicleOpts} />
         <div className="mt-3 divide-y divide-line">
           {l.events.length === 0 ? <p className="text-[12.5px] text-ink-3">{t("No tickets or repairs recorded yet.")}</p>
             : l.events.map((e) => (
@@ -165,7 +221,7 @@ export default async function LeaseDetail({ params }: { params: Promise<{ id: st
                     <Badge tone="neutral">{t(EVENT_LABEL[e.type] ?? e.type)}</Badge>
                     <span className="text-[13px] text-ink">{e.description}</span>
                   </div>
-                  <div className="mt-0.5 text-[12px] text-ink-3">{fmtDate(e.eventDate, L)}{e.ticketNo ? ` · #${e.ticketNo}` : ""}</div>
+                  <div className="mt-0.5 text-[12px] text-ink-3">{fmtDate(e.eventDate, L)}{e.ticketNo ? ` · #${e.ticketNo}` : ""}{e.leaseVehicleId && vehicleName.get(e.leaseVehicleId) ? ` · ${vehicleName.get(e.leaseVehicleId)}` : ""}{e.leaseDriverId && driverName.get(e.leaseDriverId) ? ` · ${driverName.get(e.leaseDriverId)}` : ""}</div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
                   {e.included && <Badge tone="info">{t("included")}</Badge>}

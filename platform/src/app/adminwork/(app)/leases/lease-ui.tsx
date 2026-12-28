@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n/client";
 import { ActionForm, SubmitButton } from "@/components/client";
 import { Field, Input, Select, cx } from "@/components/ui";
 import { uploadAttachment } from "../record-actions";
-import { paySupplierAction, billClientAction, addEventAction, addLeasePartner } from "./actions";
+import { paySupplierAction, billClientAction, addEventAction, addLeasePartner, addDriverAction, endDriverAction, setPrimaryDriverAction, changeVehicleAction } from "./actions";
 
 type Acct = { value: string; label: string };
 
@@ -69,7 +69,7 @@ const EVENT_TYPES = [
   ["accident", "Accident"], ["toll", "Toll / Salik"], ["other", "Other"],
 ] as const;
 
-export function AddEventForm({ leaseId, accounts, today, hasClient }: { leaseId: string; accounts: Acct[]; today: string; hasClient: boolean }) {
+export function AddEventForm({ leaseId, accounts, today, hasClient, drivers, vehicles }: { leaseId: string; accounts: Acct[]; today: string; hasClient: boolean; drivers: Acct[]; vehicles: Acct[] }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [paid, setPaid] = useState(false);
@@ -83,6 +83,8 @@ export function AddEventForm({ leaseId, accounts, today, hasClient }: { leaseId:
         <Field label={t("Date")}><Input type="date" name="eventDate" defaultValue={today} max={today} /></Field>
         <Field label={t("What happened")} className="sm:col-span-2"><Input name="description" placeholder={t("e.g. speeding fine on Northern Ring Rd")} /></Field>
         <Field label={t("Ticket / ref no.")}><Input name="ticketNo" dir="ltr" /></Field>
+        {vehicles.length > 0 && <Field label={t("Which car?")}><Select name="leaseVehicleId" options={[{ value: "", label: t("— current car —") }, ...vehicles]} /></Field>}
+        {drivers.length > 0 && <Field label={t("Driver involved")} className="sm:col-span-2"><Select name="leaseDriverId" options={[{ value: "", label: t("— not recorded —") }, ...drivers]} /></Field>}
         <label className="flex items-end gap-2 pb-2.5 text-[13px] text-ink-2">
           <input type="checkbox" name="included" className="size-4 accent-[var(--gold)]" checked={included} onChange={(e) => setIncluded(e.target.checked)} />
           {t("Included in the lease (no cost to us)")}
@@ -119,6 +121,99 @@ export function LeaseUploader({ leaseId }: { leaseId: string }) {
       <input type="hidden" name="entityId" value={leaseId} />
       <input type="file" name="file" accept="application/pdf,image/*" className="text-[12.5px] text-ink-2 file:me-2 file:rounded-full file:border-0 file:bg-sunken file:px-3 file:py-1.5 file:text-[12.5px] file:text-ink-2" />
       <SubmitButton size="sm" variant="outline"><span className="inline-flex items-center gap-1.5"><Upload className="size-3.5" />{t("Upload")}</span></SubmitButton>
+    </ActionForm>
+  );
+}
+
+/* ───────────── Fleet register ───────────── */
+
+export function AddDriverForm({ leaseId, today }: { leaseId: string; today: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  if (!open) return <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-[12.5px] text-ink-3 hover:text-ink"><Plus className="size-3.5" />{t("Add driver")}</button>;
+  return (
+    <ActionForm action={addDriverAction} resetOnOk className="mt-2 rounded-2xl bg-surface-2 p-3.5">
+      <input type="hidden" name="leaseId" value={leaseId} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("Driver name")}><Input name="name" placeholder={t("Full name")} /></Field>
+        <Field label={t("Phone")}><Input name="phone" dir="ltr" /></Field>
+        <Field label={t("ID / iqama no.")}><Input name="idNo" dir="ltr" /></Field>
+        <Field label={t("Iqama expiry")}><Input type="date" name="idExpiry" /></Field>
+        <Field label={t("Licence no.")}><Input name="licenseNo" dir="ltr" /></Field>
+        <Field label={t("Licence expiry")}><Input type="date" name="licenseExpiry" /></Field>
+        <Field label={t("Assigned from")}><Input type="date" name="assignedFrom" defaultValue={today} /></Field>
+      </div>
+      <label className="mt-2 flex items-center gap-2 text-[13px] text-ink-2">
+        <input type="checkbox" name="isPrimary" value="1" className="size-4 accent-[var(--gold)]" />{t("Primary driver")}
+      </label>
+      <div className="mt-2 flex items-center gap-2">
+        <SubmitButton size="sm" variant="primary">{t("Add driver")}</SubmitButton>
+        <button type="button" onClick={() => setOpen(false)} className="text-[13px] text-ink-3 hover:text-ink">{t("Cancel")}</button>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function DriverRowActions({ leaseId, driverId, isPrimary, ended }: { leaseId: string; driverId: string; isPrimary: boolean; ended: boolean }) {
+  const t = useT();
+  if (ended) return null;
+  return (
+    <span className="flex items-center gap-1.5">
+      {!isPrimary && (
+        <ActionForm action={setPrimaryDriverAction} className="inline">
+          <input type="hidden" name="leaseId" value={leaseId} /><input type="hidden" name="driverId" value={driverId} />
+          <SubmitButton size="sm" variant="ghost">{t("Make primary")}</SubmitButton>
+        </ActionForm>
+      )}
+      <ActionForm action={endDriverAction} className="inline">
+        <input type="hidden" name="leaseId" value={leaseId} /><input type="hidden" name="driverId" value={driverId} />
+        <SubmitButton size="sm" variant="ghost">{t("End")}</SubmitButton>
+      </ActionForm>
+    </span>
+  );
+}
+
+const VEHICLE_ROLES = [["substitute", "Substitute (temporary)"], ["replacement", "Replacement (permanent)"], ["primary", "Primary"]] as const;
+type PastVehicle = { id: string; label: string; make: string; model: string; year: string; color: string; plate: string; istimara: string; istimaraExpiry: string; vin: string; insuranceCompany: string; insurancePolicyNo: string; insuranceExpiry: string };
+
+export function ChangeVehicleForm({ leaseId, today, past }: { leaseId: string; today: string; past: PastVehicle[] }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const blank = { make: "", model: "", year: "", color: "", plate: "", istimara: "", istimaraExpiry: "", vin: "", insuranceCompany: "", insurancePolicyNo: "", insuranceExpiry: "" };
+  const [f, setF] = useState(blank);
+  const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
+  if (!open) return <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-[12.5px] text-ink-3 hover:text-ink"><Plus className="size-3.5" />{t("Substitute / change car")}</button>;
+  const copyFrom = (id: string) => { const p = past.find((x) => x.id === id); if (p) setF({ make: p.make, model: p.model, year: p.year, color: p.color, plate: p.plate, istimara: p.istimara, istimaraExpiry: p.istimaraExpiry, vin: p.vin, insuranceCompany: p.insuranceCompany, insurancePolicyNo: p.insurancePolicyNo, insuranceExpiry: p.insuranceExpiry }); };
+  return (
+    <ActionForm action={changeVehicleAction} resetOnOk className="mt-2 rounded-2xl bg-surface-2 p-3.5">
+      <input type="hidden" name="leaseId" value={leaseId} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("Change type")}><Select name="role" options={VEHICLE_ROLES.map(([v, l]) => ({ value: v, label: t(l) }))} /></Field>
+        {past.length > 0 && <label><span className="mb-1 block text-[11.5px] text-ink-3">{t("Copy details from")}</span>
+          <Select value="" onChange={(e) => copyFrom(e.target.value)} options={[{ value: "", label: t("— blank —") }, ...past.map((p) => ({ value: p.id, label: p.label }))]} /></label>}
+        <Field label={t("Make")}><Input value={f.make} onChange={(e) => set({ make: e.target.value })} placeholder="Toyota" /></Field>
+        <Field label={t("Model")}><Input value={f.model} onChange={(e) => set({ model: e.target.value })} /></Field>
+        <Field label={t("Year")}><Input value={f.year} onChange={(e) => set({ year: e.target.value })} inputMode="numeric" dir="ltr" /></Field>
+        <Field label={t("Number plate")}><Input value={f.plate} onChange={(e) => set({ plate: e.target.value })} dir="ltr" /></Field>
+        <Field label={t("Istimara (reg) no.")}><Input value={f.istimara} onChange={(e) => set({ istimara: e.target.value })} dir="ltr" /></Field>
+        <Field label={t("Istimara expiry")}><Input type="date" value={f.istimaraExpiry} onChange={(e) => set({ istimaraExpiry: e.target.value })} /></Field>
+        <Field label={t("Colour")}><Input value={f.color} onChange={(e) => set({ color: e.target.value })} /></Field>
+        <Field label={t("VIN")}><Input value={f.vin} onChange={(e) => set({ vin: e.target.value })} dir="ltr" /></Field>
+        <Field label={t("Insurance company")}><Input value={f.insuranceCompany} onChange={(e) => set({ insuranceCompany: e.target.value })} /></Field>
+        <Field label={t("Insurance policy no.")}><Input value={f.insurancePolicyNo} onChange={(e) => set({ insurancePolicyNo: e.target.value })} dir="ltr" /></Field>
+        <Field label={t("Insurance expiry")}><Input type="date" value={f.insuranceExpiry} onChange={(e) => set({ insuranceExpiry: e.target.value })} /></Field>
+        <Field label={t("Effective from")}><Input type="date" name="assignedFrom" defaultValue={today} /></Field>
+        <Field label={t("Reason")} className="sm:col-span-2"><Input name="reason" placeholder={t("e.g. accident — original in repair")} /></Field>
+      </div>
+      {/* hidden mirrors so the controlled values submit */}
+      <input type="hidden" name="make" value={f.make} /><input type="hidden" name="model" value={f.model} /><input type="hidden" name="year" value={f.year} />
+      <input type="hidden" name="color" value={f.color} /><input type="hidden" name="plate" value={f.plate} /><input type="hidden" name="istimara" value={f.istimara} />
+      <input type="hidden" name="istimaraExpiry" value={f.istimaraExpiry} /><input type="hidden" name="vin" value={f.vin} />
+      <input type="hidden" name="insuranceCompany" value={f.insuranceCompany} /><input type="hidden" name="insurancePolicyNo" value={f.insurancePolicyNo} /><input type="hidden" name="insuranceExpiry" value={f.insuranceExpiry} />
+      <div className="mt-2 flex items-center gap-2">
+        <SubmitButton size="sm" variant="primary">{t("Save car")}</SubmitButton>
+        <button type="button" onClick={() => setOpen(false)} className="text-[13px] text-ink-3 hover:text-ink">{t("Cancel")}</button>
+      </div>
     </ActionForm>
   );
 }
