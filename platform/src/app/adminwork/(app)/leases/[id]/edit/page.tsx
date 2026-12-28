@@ -26,7 +26,7 @@ export default async function EditLeasePage({ params }: { params: Promise<{ id: 
   return (
     <>
       <PageHeader eyebrow={t("Vehicle lease")} title={t("Edit lease")} subtitle={l.ref} />
-      <LeaseForm suppliers={suppliers} clients={clients} value={v} />
+      <LeaseForm suppliers={suppliers} clients={clients} value={v} mode="edit" />
     </>
   );
 }

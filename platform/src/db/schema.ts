@@ -882,6 +882,8 @@ export const leases = pgTable("leases", {
   clientBillOffsetDays: integer("client_bill_offset_days").notNull().default(30), // "client pays N days later"
   clientBilledThroughMonth: integer("client_billed_through_month").notNull().default(0),
   autoBill: boolean("auto_bill").notNull().default(true),  // ops agent raises each client month automatically when it falls due
+  // Insurance on the current car, mirrored here for the list view (the authoritative copy is the current lease_vehicles row).
+  insuranceCompany: text("insurance_company"), insurancePolicyNo: text("insurance_policy_no"), insuranceExpiry: date("insurance_expiry"),
   note: text("note"),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: createdAt(),
@@ -923,8 +925,45 @@ export const leaseEvents = pgTable("lease_events", {
   supplierBankTxnId: uuid("supplier_bank_txn_id"),
   clientCharge: money("client_charge").notNull().default(0),  // what we bill the client
   clientBookingId: uuid("client_booking_id").references(() => bookings.id),
+  leaseDriverId: uuid("lease_driver_id").references((): AnyPgColumn => leaseDrivers.id), // who was driving
+  leaseVehicleId: uuid("lease_vehicle_id").references((): AnyPgColumn => leaseVehicles.id), // which car (original or substitute)
   status: text("status").notNull().default("open"),   // open | closed
   recordedBy: uuid("recorded_by").references(() => users.id),
   note: text("note"),
   createdAt: createdAt(),
 }, (t) => [index("lease_events_lease_idx").on(t.leaseId)]);
+
+// Drivers assigned to a lease over time. Several can be active at once (shifts); one is primary (mirrored onto the lease).
+export const leaseDrivers = pgTable("lease_drivers", {
+  id: id(),
+  leaseId: uuid("lease_id").notNull().references(() => leases.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  phone: text("phone"),
+  idNo: text("id_no"),                      // iqama / national ID
+  idExpiry: date("id_expiry"),              // iqama expiry
+  licenseNo: text("license_no"),
+  licenseExpiry: date("license_expiry"),
+  assignedFrom: date("assigned_from"),
+  assignedTo: date("assigned_to"),          // null = still assigned
+  isPrimary: boolean("is_primary").notNull().default(false),
+  note: text("note"),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [index("lease_drivers_lease_idx").on(t.leaseId)]);
+
+// Vehicles that served a lease over time. Exactly one is current (assignedTo null); a substitute or permanent
+// replacement ends the previous car's period and becomes current. Each carries its own documents.
+export const leaseVehicles = pgTable("lease_vehicles", {
+  id: id(),
+  leaseId: uuid("lease_id").notNull().references(() => leases.id, { onDelete: "cascade" }),
+  role: text("role").notNull().default("primary"),   // primary | substitute | replacement
+  make: text("make"), model: text("model"), year: integer("year"), color: text("color"),
+  plate: text("plate"), istimara: text("istimara"), istimaraExpiry: date("istimara_expiry"), vin: text("vin"),
+  insuranceCompany: text("insurance_company"), insurancePolicyNo: text("insurance_policy_no"), insuranceExpiry: date("insurance_expiry"),
+  assignedFrom: date("assigned_from"),
+  assignedTo: date("assigned_to"),          // null = the car currently on the road
+  reason: text("reason"),                   // why it changed, e.g. "accident — original in repair"
+  note: text("note"),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [index("lease_vehicles_lease_idx").on(t.leaseId)]);

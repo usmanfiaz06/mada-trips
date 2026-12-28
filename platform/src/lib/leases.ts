@@ -103,6 +103,7 @@ export type LeaseInput = {
   supplierId: string | null; clientId: string | null; vehicleId: string | null; portalRequestId: string | null;
   make: string | null; model: string | null; year: number | null; color: string | null;
   plate: string | null; istimara: string | null; istimaraExpiry: string | null; vin: string | null;
+  insuranceCompany: string | null; insurancePolicyNo: string | null; insuranceExpiry: string | null;
   driverName: string | null; driverPhone: string | null; driverIdNo: string | null;
   supplierMonthly: number; termMonths: number; startDate: string | null; endDate: string | null; supplierBillDay: number;
   clientMonthly: number; clientTermMonths: number; clientBillOffsetDays: number; autoBill: boolean;
@@ -120,12 +121,26 @@ export async function createLease(input: LeaseInput, actorId: string) {
       supplierId: optId(input.supplierId), clientId: optId(input.clientId), vehicleId: optId(input.vehicleId), portalRequestId: optId(input.portalRequestId),
       make: input.make?.trim() || null, model: input.model?.trim() || null, year: input.year || null, color: input.color?.trim() || null,
       plate: input.plate?.trim() || null, istimara: input.istimara?.trim() || null, istimaraExpiry: input.istimaraExpiry || null, vin: input.vin?.trim() || null,
+      insuranceCompany: input.insuranceCompany?.trim() || null, insurancePolicyNo: input.insurancePolicyNo?.trim() || null, insuranceExpiry: input.insuranceExpiry || null,
       driverName: input.driverName?.trim() || null, driverPhone: input.driverPhone?.trim() || null, driverIdNo: input.driverIdNo?.trim() || null,
       supplierMonthly: input.supplierMonthly, termMonths: Math.max(1, input.termMonths), startDate: input.startDate || null, endDate: input.endDate || null,
       supplierBillDay: Math.min(28, Math.max(1, input.supplierBillDay || 1)),
       clientMonthly: input.clientMonthly, clientTermMonths: Math.max(1, input.clientTermMonths), clientBillOffsetDays: Math.max(0, input.clientBillOffsetDays), autoBill: input.autoBill,
       note: input.note?.trim() || null, createdBy: actorId,
     }).returning();
+    // Seed the fleet register from the initial fields: the first vehicle (primary) and, if given, the first driver (primary).
+    const from = input.startDate || null;
+    if (input.plate?.trim() || input.make?.trim() || input.istimara?.trim()) {
+      await tx.insert(schema.leaseVehicles).values({
+        leaseId: row.id, role: "primary", make: row.make, model: row.model, year: row.year, color: row.color,
+        plate: row.plate, istimara: row.istimara, istimaraExpiry: row.istimaraExpiry, vin: row.vin,
+        insuranceCompany: row.insuranceCompany, insurancePolicyNo: row.insurancePolicyNo, insuranceExpiry: row.insuranceExpiry,
+        assignedFrom: from, createdBy: actorId,
+      });
+    }
+    if (input.driverName?.trim()) {
+      await tx.insert(schema.leaseDrivers).values({ leaseId: row.id, name: input.driverName.trim(), phone: row.driverPhone, idNo: row.driverIdNo, assignedFrom: from, isPrimary: true, createdBy: actorId });
+    }
     await audit(tx, { actorId, action: "lease.created", entityType: "lease", entityId: row.id, entityRef: r, summary: `Opened lease ${r} · ${vehicleLabel(row)}` });
     return r;
   });
@@ -136,18 +151,17 @@ export async function createLease(input: LeaseInput, actorId: string) {
 export async function updateLease(id: string, input: LeaseInput, actorId: string) {
   if (!isUuid(id)) throw new Error("Lease not found");
   await db.transaction(async (tx) => {
+    // The car, drivers and insurance are managed in the fleet register (not here), so edit only the commercial
+    // terms, links, status and notes — never the vehicle/driver/insurance mirror.
     await tx.update(schema.leases).set({
       status: cleanStatus(input.status),
       supplierId: optId(input.supplierId), clientId: optId(input.clientId), vehicleId: optId(input.vehicleId), portalRequestId: optId(input.portalRequestId),
-      make: input.make?.trim() || null, model: input.model?.trim() || null, year: input.year || null, color: input.color?.trim() || null,
-      plate: input.plate?.trim() || null, istimara: input.istimara?.trim() || null, istimaraExpiry: input.istimaraExpiry || null, vin: input.vin?.trim() || null,
-      driverName: input.driverName?.trim() || null, driverPhone: input.driverPhone?.trim() || null, driverIdNo: input.driverIdNo?.trim() || null,
       supplierMonthly: input.supplierMonthly, termMonths: Math.max(1, input.termMonths), startDate: input.startDate || null, endDate: input.endDate || null,
       supplierBillDay: Math.min(28, Math.max(1, input.supplierBillDay || 1)),
       clientMonthly: input.clientMonthly, clientTermMonths: Math.max(1, input.clientTermMonths), clientBillOffsetDays: Math.max(0, input.clientBillOffsetDays), autoBill: input.autoBill,
       note: input.note?.trim() || null, updatedAt: new Date(),
     }).where(eq(schema.leases.id, id));
-    await audit(tx, { actorId, action: "lease.updated", entityType: "lease", entityId: id, entityRef: input.plate ?? id, summary: `Edited lease` });
+    await audit(tx, { actorId, action: "lease.updated", entityType: "lease", entityId: id, entityRef: id, summary: `Edited lease` });
   });
 }
 
@@ -181,7 +195,7 @@ export async function getLease(id: string) {
     .leftJoin(schema.clients, eq(schema.clients.id, schema.leases.clientId))
     .where(eq(schema.leases.id, id));
   if (!row) return null;
-  const [payments, events, files, accNames, invoices] = await Promise.all([
+  const [payments, events, files, accNames, invoices, drivers, vehicles] = await Promise.all([
     db.select({ p: schema.leasePayments, by: schema.users.name }).from(schema.leasePayments).leftJoin(schema.users, eq(schema.users.id, schema.leasePayments.paidBy))
       .where(eq(schema.leasePayments.leaseId, id)).orderBy(desc(schema.leasePayments.createdAt)),
     db.select().from(schema.leaseEvents).where(eq(schema.leaseEvents.leaseId, id)).orderBy(desc(schema.leaseEvents.eventDate)),
@@ -192,6 +206,10 @@ export async function getLease(id: string) {
       SELECT b.id, b.ref, b.description, b.sell_price::bigint AS sell_price, coalesce(p.paid,0)::bigint AS paid, b.due_date, b.status, b.business_date
       FROM bookings b LEFT JOIN (SELECT booking_id, SUM(amount) AS paid FROM payments GROUP BY booking_id) p ON p.booking_id = b.id
       WHERE b.lease_id = ${id} ORDER BY b.created_at DESC`),
+    db.select().from(schema.leaseDrivers).where(eq(schema.leaseDrivers.leaseId, id))
+      .orderBy(desc(schema.leaseDrivers.isPrimary), sql`${schema.leaseDrivers.assignedTo} IS NULL DESC`, desc(schema.leaseDrivers.createdAt)),
+    db.select().from(schema.leaseVehicles).where(eq(schema.leaseVehicles.leaseId, id))
+      .orderBy(sql`${schema.leaseVehicles.assignedTo} IS NULL DESC`, sql`${schema.leaseVehicles.assignedFrom} DESC NULLS LAST`, desc(schema.leaseVehicles.createdAt)),
   ]);
   // Group split payment lines of one payment together for display.
   const groups = new Map<string, { key: string; date: string | null; months: number; total: number; accounts: string[]; by: string | null }>();
@@ -205,10 +223,14 @@ export async function getLease(id: string) {
   const inv = invoices.map((b) => ({ ...b, sell_price: Number(b.sell_price), paid: Number(b.paid), owed: Number(b.sell_price) - Number(b.paid), overdue: !!(b.due_date && b.due_date < today && Number(b.sell_price) > Number(b.paid) && b.status !== "void" && b.status !== "refunded") }));
   const billedTotal = inv.reduce((a, b) => a + (b.status === "void" ? 0 : b.sell_price), 0);
   const collectedTotal = inv.reduce((a, b) => a + (b.status === "void" ? 0 : b.paid), 0);
+  const soon = addDays(today, 30);
+  const currentVehicle = vehicles.find((v) => v.assignedTo === null) ?? null;
+  const activeDrivers = drivers.filter((d) => d.assignedTo === null);
   return {
     ...row.l, supplierName: row.supplier, clientName: row.client, events, files, accNames, nextDue: nextSupplierDue(row.l),
     nextClientBill: nextClientDue(row.l), clientDueMonths: clientMonthsDue(row.l, today),
     paymentGroups: [...groups.values()], invoices: inv, billedTotal, collectedTotal, outstandingTotal: billedTotal - collectedTotal,
+    drivers, vehicles, currentVehicle, activeDrivers, today, docSoon: soon,
   };
 }
 
@@ -357,7 +379,7 @@ export async function billDueClientMonths(opts: { actorId?: string | null } = {}
 export type EventInput = {
   type: string; eventDate: string; description: string; ticketNo: string | null; included: boolean;
   supplierCost: number; supplierPaid: boolean; supplierAccount: string | null;
-  clientCharge: number; note: string | null;
+  clientCharge: number; note: string | null; leaseDriverId: string | null; leaseVehicleId: string | null;
 };
 
 /**
@@ -397,7 +419,10 @@ export async function recordEvent(leaseId: string, input: EventInput, actorId: s
       leaseId, type: input.type, eventDate: input.eventDate, description: input.description.trim(), ticketNo: input.ticketNo?.trim() || null,
       included: input.included, supplierCost: input.supplierCost, supplierPaid: input.supplierPaid && input.supplierCost > 0,
       supplierAccount: supplierBankTxnId ? input.supplierAccount : null, supplierBankTxnId,
-      clientCharge: input.clientCharge, clientBookingId, recordedBy: actorId, note: input.note?.trim() || null,
+      clientCharge: input.clientCharge, clientBookingId,
+      leaseDriverId: input.leaseDriverId && isUuid(input.leaseDriverId) ? input.leaseDriverId : null,
+      leaseVehicleId: input.leaseVehicleId && isUuid(input.leaseVehicleId) ? input.leaseVehicleId : null,
+      recordedBy: actorId, note: input.note?.trim() || null,
     }).returning();
     await audit(tx, { actorId, action: "lease.event_added", entityType: "lease", entityId: leaseId, entityRef: l.ref,
       summary: `${input.type.replace("_", " ")} on ${l.ref}: ${input.description.slice(0, 80)}${input.clientCharge > 0 ? ` · charged ${sar(input.clientCharge)}` : input.included ? " · included" : ""}` });
@@ -411,25 +436,159 @@ export async function leaseStaff() {
     .where(and(eq(schema.users.active, true), sql`${schema.users.clientId} IS NULL`)).orderBy(asc(schema.users.name));
 }
 
-/** Reminders for the ops agent: supplier payments due/overdue, client months due but unbilled, and istimaras expiring. */
+/* ───────────── Fleet register: drivers ───────────── */
+
+/** Copy the current primary (or, failing that, any active) driver's details onto the lease for the list view. */
+async function mirrorPrimaryDriver(tx: Tx, leaseId: string) {
+  const rows = await tx.select().from(schema.leaseDrivers)
+    .where(and(eq(schema.leaseDrivers.leaseId, leaseId), sql`${schema.leaseDrivers.assignedTo} IS NULL`))
+    .orderBy(desc(schema.leaseDrivers.isPrimary), desc(schema.leaseDrivers.createdAt));
+  const d = rows[0] ?? null;
+  await tx.update(schema.leases).set({ driverName: d?.name ?? null, driverPhone: d?.phone ?? null, driverIdNo: d?.idNo ?? null, updatedAt: new Date() }).where(eq(schema.leases.id, leaseId));
+}
+
+export type DriverInput = { name: string; phone: string | null; idNo: string | null; idExpiry: string | null; licenseNo: string | null; licenseExpiry: string | null; assignedFrom: string | null; isPrimary: boolean; note: string | null };
+
+/** Add a driver to a lease. Several can be active at once; the primary one is mirrored onto the lease. */
+export async function addDriver(leaseId: string, input: DriverInput, actorId: string) {
+  if (!isUuid(leaseId)) throw new Error("Lease not found");
+  if (!input.name.trim()) throw new Error("Name the driver");
+  await db.transaction(async (tx) => {
+    const [l] = await tx.select({ ref: schema.leases.ref }).from(schema.leases).where(eq(schema.leases.id, leaseId));
+    if (!l) throw new Error("Lease not found");
+    const existing = await tx.select({ id: schema.leaseDrivers.id }).from(schema.leaseDrivers).where(eq(schema.leaseDrivers.leaseId, leaseId));
+    const makePrimary = input.isPrimary || existing.length === 0;
+    if (makePrimary) await tx.update(schema.leaseDrivers).set({ isPrimary: false }).where(eq(schema.leaseDrivers.leaseId, leaseId));
+    await tx.insert(schema.leaseDrivers).values({
+      leaseId, name: input.name.trim(), phone: input.phone?.trim() || null, idNo: input.idNo?.trim() || null, idExpiry: input.idExpiry || null,
+      licenseNo: input.licenseNo?.trim() || null, licenseExpiry: input.licenseExpiry || null, assignedFrom: input.assignedFrom || null, isPrimary: makePrimary, note: input.note?.trim() || null, createdBy: actorId,
+    });
+    await mirrorPrimaryDriver(tx, leaseId);
+    await audit(tx, { actorId, action: "lease.driver_added", entityType: "lease", entityId: leaseId, entityRef: l.ref, summary: `Assigned driver ${input.name.trim()} to ${l.ref}${makePrimary ? " (primary)" : ""}` });
+  });
+}
+
+/** End a driver's assignment (they left this car). Promotes another active driver to primary if needed. */
+export async function endDriver(driverId: string, actorId: string) {
+  if (!isUuid(driverId)) throw new Error("Driver not found");
+  await db.transaction(async (tx) => {
+    const [d] = await tx.select().from(schema.leaseDrivers).where(eq(schema.leaseDrivers.id, driverId));
+    if (!d) throw new Error("Driver not found");
+    await tx.update(schema.leaseDrivers).set({ assignedTo: riyadhDate(), isPrimary: false }).where(eq(schema.leaseDrivers.id, driverId));
+    if (d.isPrimary) {
+      const [next] = await tx.select({ id: schema.leaseDrivers.id }).from(schema.leaseDrivers)
+        .where(and(eq(schema.leaseDrivers.leaseId, d.leaseId), sql`${schema.leaseDrivers.assignedTo} IS NULL`)).orderBy(desc(schema.leaseDrivers.createdAt));
+      if (next) await tx.update(schema.leaseDrivers).set({ isPrimary: true }).where(eq(schema.leaseDrivers.id, next.id));
+    }
+    await mirrorPrimaryDriver(tx, d.leaseId);
+    await audit(tx, { actorId, action: "lease.driver_ended", entityType: "lease", entityId: d.leaseId, entityRef: d.name, summary: `Ended driver ${d.name}'s assignment` });
+  });
+}
+
+/** Make a driver the primary one (mirrored onto the lease). */
+export async function setPrimaryDriver(driverId: string, actorId: string) {
+  if (!isUuid(driverId)) throw new Error("Driver not found");
+  await db.transaction(async (tx) => {
+    const [d] = await tx.select().from(schema.leaseDrivers).where(eq(schema.leaseDrivers.id, driverId));
+    if (!d) throw new Error("Driver not found");
+    await tx.update(schema.leaseDrivers).set({ isPrimary: false }).where(eq(schema.leaseDrivers.leaseId, d.leaseId));
+    await tx.update(schema.leaseDrivers).set({ isPrimary: true, assignedTo: null }).where(eq(schema.leaseDrivers.id, driverId));
+    await mirrorPrimaryDriver(tx, d.leaseId);
+    await audit(tx, { actorId, action: "lease.driver_primary", entityType: "lease", entityId: d.leaseId, entityRef: d.name, summary: `Made ${d.name} the primary driver` });
+  });
+}
+
+/* ───────────── Fleet register: vehicles (incl. substitutes & replacements) ───────────── */
+
+/** Copy the current vehicle's details onto the lease for the list view. */
+async function mirrorCurrentVehicle(tx: Tx, leaseId: string) {
+  const [v] = await tx.select().from(schema.leaseVehicles)
+    .where(and(eq(schema.leaseVehicles.leaseId, leaseId), sql`${schema.leaseVehicles.assignedTo} IS NULL`))
+    .orderBy(sql`${schema.leaseVehicles.assignedFrom} DESC NULLS LAST`, desc(schema.leaseVehicles.createdAt));
+  if (!v) return;
+  await tx.update(schema.leases).set({
+    make: v.make, model: v.model, year: v.year, color: v.color, plate: v.plate, istimara: v.istimara, istimaraExpiry: v.istimaraExpiry, vin: v.vin,
+    insuranceCompany: v.insuranceCompany, insurancePolicyNo: v.insurancePolicyNo, insuranceExpiry: v.insuranceExpiry, updatedAt: new Date(),
+  }).where(eq(schema.leases.id, leaseId));
+}
+
+export const VEHICLE_ROLES = ["primary", "substitute", "replacement"] as const;
+export type VehicleInput = {
+  role: string; make: string | null; model: string | null; year: number | null; color: string | null;
+  plate: string | null; istimara: string | null; istimaraExpiry: string | null; vin: string | null;
+  insuranceCompany: string | null; insurancePolicyNo: string | null; insuranceExpiry: string | null;
+  assignedFrom: string | null; reason: string | null; note: string | null;
+};
+
+/**
+ * Put a different car on a lease — a temporary **substitute** (e.g. while the original is in repair after an
+ * accident), a permanent **replacement**, or a corrected **primary**. Ends the current car's period and makes this
+ * one current, keeping the full timeline on record. The commercial terms and client are untouched.
+ */
+export async function changeVehicle(leaseId: string, input: VehicleInput, actorId: string) {
+  if (!isUuid(leaseId)) throw new Error("Lease not found");
+  const role = (VEHICLE_ROLES as readonly string[]).includes(input.role) ? input.role : "substitute";
+  if (!(input.plate?.trim() || input.make?.trim() || input.istimara?.trim())) throw new Error("Enter at least the new car's plate or make");
+  await db.transaction(async (tx) => {
+    const [l] = await tx.select({ ref: schema.leases.ref }).from(schema.leases).where(eq(schema.leases.id, leaseId)).for("update");
+    if (!l) throw new Error("Lease not found");
+    const from = input.assignedFrom || riyadhDate();
+    // End the car currently on the road.
+    await tx.update(schema.leaseVehicles).set({ assignedTo: from }).where(and(eq(schema.leaseVehicles.leaseId, leaseId), sql`${schema.leaseVehicles.assignedTo} IS NULL`));
+    await tx.insert(schema.leaseVehicles).values({
+      leaseId, role, make: input.make?.trim() || null, model: input.model?.trim() || null, year: input.year || null, color: input.color?.trim() || null,
+      plate: input.plate?.trim() || null, istimara: input.istimara?.trim() || null, istimaraExpiry: input.istimaraExpiry || null, vin: input.vin?.trim() || null,
+      insuranceCompany: input.insuranceCompany?.trim() || null, insurancePolicyNo: input.insurancePolicyNo?.trim() || null, insuranceExpiry: input.insuranceExpiry || null,
+      assignedFrom: from, reason: input.reason?.trim() || null, note: input.note?.trim() || null, createdBy: actorId,
+    });
+    await mirrorCurrentVehicle(tx, leaseId);
+    await audit(tx, { actorId, action: "lease.vehicle_changed", entityType: "lease", entityId: leaseId, entityRef: l.ref,
+      summary: `${role === "substitute" ? "Substitute" : role === "replacement" ? "Replacement" : "Vehicle"} on ${l.ref}: ${input.plate?.trim() || input.make?.trim()}${input.reason?.trim() ? ` · ${input.reason.trim()}` : ""}` });
+  });
+}
+
+/** Reminders for the ops agent: supplier payments due/overdue, client months due but unbilled, and the current
+ *  car's istimara/insurance and active drivers' licence/iqama expiring (so a substitute car is covered too). */
 export async function leaseReminders(q: typeof db | Tx = db) {
   const today = riyadhDate();
-  const soon = addDays(today, 7);
+  const soon7 = addDays(today, 7);
+  const soon30 = addDays(today, 30);
   const active = await q.select({ l: schema.leases, supplier: schema.leaseSuppliers.name, client: schema.clients.name }).from(schema.leases)
     .leftJoin(schema.leaseSuppliers, eq(schema.leaseSuppliers.id, schema.leases.supplierId))
     .leftJoin(schema.clients, eq(schema.clients.id, schema.leases.clientId))
     .where(eq(schema.leases.status, "active"));
   const supplierDue: { id: string; ref: string; supplier: string | null; amount: number; date: string | null; overdue: boolean }[] = [];
   const clientDue: { id: string; ref: string; client: string | null; months: number; amount: number; date: string | null }[] = [];
-  const istimara: { id: string; ref: string; plate: string | null; expiry: string; expired: boolean }[] = [];
   for (const { l, supplier, client } of active) {
     const due = nextSupplierDue(l);
-    if (due?.date && due.date <= soon) supplierDue.push({ id: l.id, ref: l.ref, supplier, amount: l.supplierMonthly, date: due.date, overdue: due.date < today });
+    if (due?.date && due.date <= soon7) supplierDue.push({ id: l.id, ref: l.ref, supplier, amount: l.supplierMonthly, date: due.date, overdue: due.date < today });
     const cDue = clientMonthsDue(l, today);
     if (cDue > 0) clientDue.push({ id: l.id, ref: l.ref, client, months: cDue, amount: l.clientMonthly * cDue, date: nextClientDue(l)?.date ?? null });
-    if (l.istimaraExpiry && l.istimaraExpiry <= addDays(today, 30)) istimara.push({ id: l.id, ref: l.ref, plate: l.plate, expiry: l.istimaraExpiry, expired: l.istimaraExpiry < today });
   }
-  return { supplierDue, clientDue, istimara };
+  // Current car's documents on active leases.
+  const veh = await q.execute<{ lease_id: string; ref: string; plate: string | null; istimara_expiry: string | null; insurance_expiry: string | null }>(sql`
+    SELECT lv.lease_id, l.ref, lv.plate, lv.istimara_expiry::text, lv.insurance_expiry::text
+    FROM lease_vehicles lv JOIN leases l ON l.id = lv.lease_id
+    WHERE l.status = 'active' AND lv.assigned_to IS NULL
+      AND ((lv.istimara_expiry IS NOT NULL AND lv.istimara_expiry <= ${soon30}) OR (lv.insurance_expiry IS NOT NULL AND lv.insurance_expiry <= ${soon30}))`);
+  const istimara: { id: string; ref: string; plate: string | null; expiry: string; expired: boolean }[] = [];
+  const insurance: { id: string; ref: string; plate: string | null; expiry: string; expired: boolean }[] = [];
+  for (const v of veh) {
+    if (v.istimara_expiry && v.istimara_expiry <= soon30) istimara.push({ id: v.lease_id, ref: v.ref, plate: v.plate, expiry: v.istimara_expiry, expired: v.istimara_expiry < today });
+    if (v.insurance_expiry && v.insurance_expiry <= soon30) insurance.push({ id: v.lease_id, ref: v.ref, plate: v.plate, expiry: v.insurance_expiry, expired: v.insurance_expiry < today });
+  }
+  // Active drivers' documents on active leases.
+  const drv = await q.execute<{ lease_id: string; ref: string; name: string; license_expiry: string | null; id_expiry: string | null }>(sql`
+    SELECT ld.lease_id, l.ref, ld.name, ld.license_expiry::text, ld.id_expiry::text
+    FROM lease_drivers ld JOIN leases l ON l.id = ld.lease_id
+    WHERE l.status = 'active' AND ld.assigned_to IS NULL
+      AND ((ld.license_expiry IS NOT NULL AND ld.license_expiry <= ${soon30}) OR (ld.id_expiry IS NOT NULL AND ld.id_expiry <= ${soon30}))`);
+  const driverDoc: { id: string; ref: string; name: string; kind: "licence" | "iqama"; expiry: string; expired: boolean }[] = [];
+  for (const d of drv) {
+    if (d.license_expiry && d.license_expiry <= soon30) driverDoc.push({ id: d.lease_id, ref: d.ref, name: d.name, kind: "licence", expiry: d.license_expiry, expired: d.license_expiry < today });
+    if (d.id_expiry && d.id_expiry <= soon30) driverDoc.push({ id: d.lease_id, ref: d.ref, name: d.name, kind: "iqama", expiry: d.id_expiry, expired: d.id_expiry < today });
+  }
+  return { supplierDue, clientDue, istimara, insurance, driverDoc };
 }
 
 /** Clients + lease partners for the pickers. */
