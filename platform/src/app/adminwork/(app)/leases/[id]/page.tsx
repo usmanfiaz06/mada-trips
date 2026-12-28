@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Pencil, FileText, Car, User, Building2, Receipt, Users } from "lucide-react";
@@ -8,10 +9,11 @@ import { accountOptions } from "@/lib/accounts";
 import { fmtDate } from "@/lib/dates";
 import { sar } from "@/lib/money";
 import { Badge, Card, KV, LinkButton, PageHeader, cx } from "@/components/ui";
-import { PaySupplierForm, BillClientButton, AddEventForm, LeaseUploader, AddDriverForm, DriverRowActions, ChangeVehicleForm } from "../lease-ui";
+import { PaySupplierForm, BillClientButton, AddEventForm, LeaseUploader, AddDriverForm, DriverRowActions, ChangeVehicleForm, RefundForm, EndLeaseForm } from "../lease-ui";
 
 const EVENT_LABEL: Record<string, string> = { traffic_ticket: "Traffic ticket", fine: "Fine", repair: "Repair", maintenance: "Maintenance", accident: "Accident", toll: "Toll / Salik", other: "Other" };
 const ROLE_LABEL: Record<string, string> = { primary: "Primary", substitute: "Substitute", replacement: "Replacement" };
+const KIND_LABEL: Record<string, string> = { rent: "rent", deposit: "Deposit", penalty: "Penalty", other: "Payment", refund: "Refund" };
 
 export default async function LeaseDetail({ params }: { params: Promise<{ id: string }> }) {
   await requirePerm("leases.manage");
@@ -133,19 +135,26 @@ export default async function LeaseDetail({ params }: { params: Promise<{ id: st
             [t("Start"), l.startDate ? fmtDate(l.startDate, L) : "—"],
             [t("Paid through"), `${t("month")} ${l.supplierPaidThroughMonth} / ${l.termMonths}`],
             [t("Next payment"), l.nextDue ? (l.nextDue.date ? <span key="nd" className={cx(l.nextDue.date < todayIso ? "font-medium text-bad" : "")}>{fmtDate(l.nextDue.date, L)}</span> : `${t("month")} ${l.nextDue.month}`) : <span key="pd" className="text-ok">{t("fully paid")}</span>],
+            ...(l.depositHeld > 0 ? [[t("Deposit held"), <span key="dh" className="num text-ink" dir="ltr">{sar(l.depositHeld)}</span>] as [string, ReactNode]] : []),
           ]} />
-          <div className="mt-3"><PaySupplierForm leaseId={l.id} accounts={accOpts} staff={staffOpts} today={todayIso} suggestMonths={1} /></div>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <PaySupplierForm leaseId={l.id} accounts={accOpts} staff={staffOpts} today={todayIso} suggestMonths={1} />
+            <RefundForm leaseId={l.id} accounts={accOpts} today={todayIso} depositHeld={l.depositHeld} />
+          </div>
           {l.paymentGroups.length > 0 && (
             <div className="mt-3 border-t border-line pt-3">
               <p className="mb-1.5 text-[12px] text-ink-3">{t("Payments")}</p>
               {l.paymentGroups.map((g) => (
                 <div key={g.key} className="flex items-center justify-between gap-2 py-1 text-[12.5px]">
-                  <span className="text-ink-2">{fmtDate(g.date, L)} · {g.months} {t("mo")} · {g.accounts.map((a) => acc(a)).join(" + ") || "—"}{g.by ? ` · ${g.by}` : ""}</span>
-                  <span className="num text-ink" dir="ltr">{sar(g.total)}</span>
+                  <span className="text-ink-2">
+                    {fmtDate(g.date, L)} · {g.kind === "rent" ? `${g.months} ${t("mo")}` : <Badge tone={g.kind === "refund" ? "ok" : "neutral"}>{t(KIND_LABEL[g.kind] ?? g.kind)}</Badge>} · {g.accounts.map((a) => acc(a)).join(" + ") || "—"}{g.by ? ` · ${g.by}` : ""}
+                  </span>
+                  <span className={cx("num", g.kind === "refund" ? "text-ok" : "text-ink")} dir="ltr">{g.kind === "refund" ? "+" : ""}{sar(g.total)}</span>
                 </div>
               ))}
             </div>
           )}
+          {l.status === "active" && <div className="mt-3 border-t border-line pt-3"><EndLeaseForm leaseId={l.id} accounts={accOpts} today={todayIso} depositHeld={l.depositHeld} /></div>}
         </Card>
 
         {/* Client side */}

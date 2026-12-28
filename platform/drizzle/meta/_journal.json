@@ -302,6 +302,13 @@
       "when": 1798455095402,
       "tag": "0042_lease_fleet",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798455787676,
+      "tag": "0043_lease_payment_kind",
+      "breakpoints": true
     }
   ]
 }

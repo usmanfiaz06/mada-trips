@@ -5,15 +5,18 @@ import { useT } from "@/lib/i18n/client";
 import { ActionForm, SubmitButton } from "@/components/client";
 import { Field, Input, Select, cx } from "@/components/ui";
 import { uploadAttachment } from "../record-actions";
-import { paySupplierAction, billClientAction, addEventAction, addLeasePartner, addDriverAction, endDriverAction, setPrimaryDriverAction, changeVehicleAction } from "./actions";
+import { paySupplierAction, billClientAction, addEventAction, addLeasePartner, addDriverAction, endDriverAction, setPrimaryDriverAction, changeVehicleAction, refundAction, endLeaseAction } from "./actions";
 
 type Acct = { value: string; label: string };
 
 const toH = (s: string) => { const n = Number(String(s).replace(/,/g, "")); return Number.isFinite(n) ? Math.round(n * 100) : 0; };
 
+const PAY_KINDS = [["rent", "Rent"], ["deposit", "Security deposit"], ["penalty", "Penalty / fine"], ["other", "Other"]] as const;
+
 export function PaySupplierForm({ leaseId, accounts, staff, today, suggestMonths }: { leaseId: string; accounts: Acct[]; staff: Acct[]; today: string; suggestMonths: number }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState("rent");
   const [sources, setSources] = useState<{ account: string; amount: string }[]>([{ account: accounts[0]?.value ?? "", amount: "" }]);
   const sourcesJson = JSON.stringify(sources.filter((s) => toH(s.amount) > 0).map((s) => ({ account: s.account, amount: s.amount })));
   const total = sources.reduce((a, s) => a + toH(s.amount), 0);
@@ -23,7 +26,10 @@ export function PaySupplierForm({ leaseId, accounts, staff, today, suggestMonths
       <input type="hidden" name="leaseId" value={leaseId} />
       <input type="hidden" name="sources" value={sourcesJson} />
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={t("Months paid")} hint={t("more than 1 = advance")}><Input name="months" defaultValue={String(Math.max(1, suggestMonths))} inputMode="numeric" dir="ltr" /></Field>
+        <Field label={t("Payment type")}><Select name="kind" value={kind} onChange={(e) => setKind(e.target.value)} options={PAY_KINDS.map(([v, l]) => ({ value: v, label: t(l) }))} /></Field>
+        {kind === "rent"
+          ? <Field label={t("Months paid")} hint={t("more than 1 = advance")}><Input name="months" defaultValue={String(Math.max(1, suggestMonths))} inputMode="numeric" dir="ltr" /></Field>
+          : <div className="flex items-end pb-2.5 text-[12px] text-ink-4">{t("Doesn't count against the lease term.")}</div>}
         <Field label={t("Who paid?")}><Select name="paidBy" options={[{ value: "", label: t("— who made the payment —") }, ...staff]} /></Field>
       </div>
       <p className="mt-3 mb-1 text-[12px] text-ink-3">{t("Paid from")}</p>
@@ -212,6 +218,62 @@ export function ChangeVehicleForm({ leaseId, today, past }: { leaseId: string; t
       <input type="hidden" name="insuranceCompany" value={f.insuranceCompany} /><input type="hidden" name="insurancePolicyNo" value={f.insurancePolicyNo} /><input type="hidden" name="insuranceExpiry" value={f.insuranceExpiry} />
       <div className="mt-2 flex items-center gap-2">
         <SubmitButton size="sm" variant="primary">{t("Save car")}</SubmitButton>
+        <button type="button" onClick={() => setOpen(false)} className="text-[13px] text-ink-3 hover:text-ink">{t("Cancel")}</button>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function RefundForm({ leaseId, accounts, today, depositHeld }: { leaseId: string; accounts: Acct[]; today: string; depositHeld: number }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  if (!open) return <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-[12.5px] text-ink-3 hover:text-ink"><Plus className="size-3.5" />{t("Record refund")}</button>;
+  return (
+    <ActionForm action={refundAction} resetOnOk className="mt-2 rounded-2xl bg-surface-2 p-3.5">
+      <input type="hidden" name="leaseId" value={leaseId} />
+      {depositHeld > 0 && <p className="mb-2 text-[12px] text-ink-3">{t("Deposit held")}: <span className="num" dir="ltr">{(depositHeld / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> SAR</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("Amount back (SAR)")}><Input name="amount" inputMode="decimal" dir="ltr" placeholder="0.00" /></Field>
+        <Field label={t("Into which bank?")}><Select name="account" options={accounts} /></Field>
+        <Field label={t("Date")}><Input type="date" name="date" defaultValue={today} max={today} /></Field>
+        <Field label={t("Reference")}><Input name="reference" dir="ltr" placeholder={t("optional")} /></Field>
+      </div>
+      <div className="mt-2 flex items-center gap-2">
+        <SubmitButton size="sm" variant="primary">{t("Record refund")}</SubmitButton>
+        <button type="button" onClick={() => setOpen(false)} className="text-[13px] text-ink-3 hover:text-ink">{t("Cancel")}</button>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function EndLeaseForm({ leaseId, accounts, today, depositHeld }: { leaseId: string; accounts: Acct[]; today: string; depositHeld: number }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [refund, setRefund] = useState(depositHeld > 0);
+  if (!open) return <button onClick={() => setOpen(true)} className="text-[12.5px] text-ink-3 hover:text-bad">{t("End / return lease")}</button>;
+  return (
+    <ActionForm action={endLeaseAction} resetOnOk className="mt-2 rounded-2xl bg-surface-2 p-3.5">
+      <input type="hidden" name="leaseId" value={leaseId} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("Outcome")}><Select name="status" options={[{ value: "ended", label: t("Ended (term finished)") }, { value: "terminated", label: t("Terminated (early)") }]} /></Field>
+        <Field label={t("Return date")}><Input type="date" name="returnDate" defaultValue={today} /></Field>
+      </div>
+      {depositHeld > 0 && (
+        <div className="mt-2 rounded-xl bg-sunken p-3">
+          <label className="flex items-center gap-2 text-[13px] text-ink-2">
+            <input type="checkbox" name="refundDeposit" checked={refund} onChange={(e) => setRefund(e.target.checked)} className="size-4 accent-[var(--gold)]" />
+            {t("Refund the deposit held")} (<span className="num" dir="ltr">{(depositHeld / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> SAR)
+          </label>
+          {refund && <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <Field label={t("Into which bank?")}><Select name="refundAccount" options={accounts} /></Field>
+            <Field label={t("Amount (blank = all)")}><Input name="refundAmount" inputMode="decimal" dir="ltr" placeholder={(depositHeld / 100).toFixed(2)} /></Field>
+          </div>}
+        </div>
+      )}
+      <Field label={t("Note")} className="mt-2"><Input name="note" placeholder={t("e.g. returned with full tank, no damage")} /></Field>
+      <p className="mt-2 text-[12px] text-ink-4">{t("Stops auto-billing and closes the current car and drivers. Already-billed months stay on record.")}</p>
+      <div className="mt-2 flex items-center gap-2">
+        <SubmitButton size="sm" variant="danger" confirm={t("End this lease?")}>{t("End lease")}</SubmitButton>
         <button type="button" onClick={() => setOpen(false)} className="text-[13px] text-ink-3 hover:text-ink">{t("Cancel")}</button>
       </div>
     </ActionForm>
