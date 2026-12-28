@@ -1,0 +1,303 @@
+import "server-only";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { db, schema, type Tx } from "@/db";
+import { audit } from "./audit";
+import { nextRef } from "./refs";
+import { sar } from "./money";
+import { addDays, businessDate, riyadhDate } from "./dates";
+import { getSettings } from "./settings";
+import { clientExposure } from "./finance";
+import { createApproval } from "./approvals";
+import { accountNames, isValidAccount } from "./accounts";
+import { isUuid } from "./security";
+
+export const LEASE_STATUSES = ["draft", "active", "ended", "terminated"] as const;
+export const EVENT_TYPES = ["traffic_ticket", "fine", "repair", "maintenance", "accident", "toll", "other"] as const;
+
+/** Add n whole months to an ISO date (YYYY-MM-DD), clamping the day to the target month's length. */
+export function addMonthsIso(iso: string, n: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const base = new Date(Date.UTC(y, m - 1 + n, 1));
+  const last = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0)).getUTCDate();
+  base.setUTCDate(Math.min(d, last));
+  return base.toISOString().slice(0, 10);
+}
+
+type Lease = typeof schema.leases.$inferSelect;
+
+/** The next supplier payment that's owed: the first month not yet covered by an advance, and its due date. */
+export function nextSupplierDue(l: Pick<Lease, "startDate" | "termMonths" | "supplierBillDay" | "supplierPaidThroughMonth">): { month: number; date: string | null } | null {
+  const next = l.supplierPaidThroughMonth + 1;
+  if (next > l.termMonths) return null; // fully paid for the term
+  if (!l.startDate) return { month: next, date: null };
+  // Month 1 is due on the start date; each later month on the bill day.
+  const date = next === 1 ? l.startDate : (() => {
+    const base = addMonthsIso(l.startDate, next - 1);
+    const [y, m] = base.split("-").map(Number);
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return `${base.slice(0, 8)}${String(Math.min(l.supplierBillDay, last)).padStart(2, "0")}`;
+  })();
+  return { month: next, date };
+}
+
+export function vehicleLabel(l: Pick<Lease, "make" | "model" | "year" | "plate">): string {
+  const name = [l.year, l.make, l.model].filter(Boolean).join(" ").trim();
+  return [name || "Vehicle", l.plate ? `(${l.plate})` : ""].filter(Boolean).join(" ");
+}
+
+/* ───────────── Lease suppliers (lease-in partners) ───────────── */
+
+export async function leaseSupplierList(includeInactive = false) {
+  return db.select().from(schema.leaseSuppliers)
+    .where(includeInactive ? sql`true` : eq(schema.leaseSuppliers.active, true))
+    .orderBy(asc(schema.leaseSuppliers.name));
+}
+
+export async function createLeaseSupplier(input: { name: string; contact?: string | null; phone?: string | null; notes?: string | null }, actorId: string) {
+  if (!input.name.trim()) throw new Error("Name the lease partner");
+  const [row] = await db.insert(schema.leaseSuppliers).values({
+    name: input.name.trim(), contact: input.contact?.trim() || null, phone: input.phone?.trim() || null, notes: input.notes?.trim() || null, createdBy: actorId,
+  }).returning();
+  await audit(db, { actorId, action: "lease.supplier_added", entityType: "lease_supplier", entityId: row.id, entityRef: row.name, summary: `Added lease partner ${row.name}` });
+  return row.id;
+}
+
+export async function updateLeaseSupplier(id: string, input: { name?: string; contact?: string | null; phone?: string | null; notes?: string | null; active?: boolean }, actorId: string) {
+  if (!isUuid(id)) throw new Error("Partner not found");
+  await db.update(schema.leaseSuppliers).set({
+    ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+    ...(input.contact !== undefined ? { contact: input.contact?.trim() || null } : {}),
+    ...(input.phone !== undefined ? { phone: input.phone?.trim() || null } : {}),
+    ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
+    ...(input.active !== undefined ? { active: input.active } : {}),
+  }).where(eq(schema.leaseSuppliers.id, id));
+  await audit(db, { actorId, action: "lease.supplier_updated", entityType: "lease_supplier", entityId: id, entityRef: input.name ?? id, summary: `Edited lease partner` });
+}
+
+/* ───────────── Leases ───────────── */
+
+export type LeaseInput = {
+  supplierId: string | null; clientId: string | null; vehicleId: string | null; portalRequestId: string | null;
+  make: string | null; model: string | null; year: number | null; color: string | null;
+  plate: string | null; istimara: string | null; istimaraExpiry: string | null; vin: string | null;
+  driverName: string | null; driverPhone: string | null; driverIdNo: string | null;
+  supplierMonthly: number; termMonths: number; startDate: string | null; endDate: string | null; supplierBillDay: number;
+  clientMonthly: number; clientTermMonths: number; clientBillOffsetDays: number;
+  status: string; note: string | null;
+};
+
+const optId = (id: string | null) => (id && isUuid(id) ? id : null);
+const cleanStatus = (s: string) => ((LEASE_STATUSES as readonly string[]).includes(s) ? s : "active");
+
+export async function createLease(input: LeaseInput, actorId: string) {
+  const ref: string = await db.transaction(async (tx) => {
+    const r = await nextRef(tx, "LSE");
+    const [row] = await tx.insert(schema.leases).values({
+      ref: r, status: cleanStatus(input.status),
+      supplierId: optId(input.supplierId), clientId: optId(input.clientId), vehicleId: optId(input.vehicleId), portalRequestId: optId(input.portalRequestId),
+      make: input.make?.trim() || null, model: input.model?.trim() || null, year: input.year || null, color: input.color?.trim() || null,
+      plate: input.plate?.trim() || null, istimara: input.istimara?.trim() || null, istimaraExpiry: input.istimaraExpiry || null, vin: input.vin?.trim() || null,
+      driverName: input.driverName?.trim() || null, driverPhone: input.driverPhone?.trim() || null, driverIdNo: input.driverIdNo?.trim() || null,
+      supplierMonthly: input.supplierMonthly, termMonths: Math.max(1, input.termMonths), startDate: input.startDate || null, endDate: input.endDate || null,
+      supplierBillDay: Math.min(28, Math.max(1, input.supplierBillDay || 1)),
+      clientMonthly: input.clientMonthly, clientTermMonths: Math.max(1, input.clientTermMonths), clientBillOffsetDays: Math.max(0, input.clientBillOffsetDays),
+      note: input.note?.trim() || null, createdBy: actorId,
+    }).returning();
+    await audit(tx, { actorId, action: "lease.created", entityType: "lease", entityId: row.id, entityRef: r, summary: `Opened lease ${r} · ${vehicleLabel(row)}` });
+    return r;
+  });
+  const [row] = await db.select({ id: schema.leases.id }).from(schema.leases).where(eq(schema.leases.ref, ref));
+  return row.id;
+}
+
+export async function updateLease(id: string, input: LeaseInput, actorId: string) {
+  if (!isUuid(id)) throw new Error("Lease not found");
+  await db.transaction(async (tx) => {
+    await tx.update(schema.leases).set({
+      status: cleanStatus(input.status),
+      supplierId: optId(input.supplierId), clientId: optId(input.clientId), vehicleId: optId(input.vehicleId), portalRequestId: optId(input.portalRequestId),
+      make: input.make?.trim() || null, model: input.model?.trim() || null, year: input.year || null, color: input.color?.trim() || null,
+      plate: input.plate?.trim() || null, istimara: input.istimara?.trim() || null, istimaraExpiry: input.istimaraExpiry || null, vin: input.vin?.trim() || null,
+      driverName: input.driverName?.trim() || null, driverPhone: input.driverPhone?.trim() || null, driverIdNo: input.driverIdNo?.trim() || null,
+      supplierMonthly: input.supplierMonthly, termMonths: Math.max(1, input.termMonths), startDate: input.startDate || null, endDate: input.endDate || null,
+      supplierBillDay: Math.min(28, Math.max(1, input.supplierBillDay || 1)),
+      clientMonthly: input.clientMonthly, clientTermMonths: Math.max(1, input.clientTermMonths), clientBillOffsetDays: Math.max(0, input.clientBillOffsetDays),
+      note: input.note?.trim() || null, updatedAt: new Date(),
+    }).where(eq(schema.leases.id, id));
+    await audit(tx, { actorId, action: "lease.updated", entityType: "lease", entityId: id, entityRef: input.plate ?? id, summary: `Edited lease` });
+  });
+}
+
+/** List view: each lease with supplier/client names and its next supplier-payment due date. */
+export async function listLeases(filter: { status?: string; clientId?: string; supplierId?: string } = {}) {
+  const where = [sql`true`];
+  if (filter.status && (LEASE_STATUSES as readonly string[]).includes(filter.status)) where.push(eq(schema.leases.status, filter.status));
+  if (filter.clientId && isUuid(filter.clientId)) where.push(eq(schema.leases.clientId, filter.clientId));
+  if (filter.supplierId && isUuid(filter.supplierId)) where.push(eq(schema.leases.supplierId, filter.supplierId));
+  const rows = await db.select({ l: schema.leases, supplier: schema.leaseSuppliers.name, client: schema.clients.name })
+    .from(schema.leases)
+    .leftJoin(schema.leaseSuppliers, eq(schema.leaseSuppliers.id, schema.leases.supplierId))
+    .leftJoin(schema.clients, eq(schema.clients.id, schema.leases.clientId))
+    .where(and(...where)).orderBy(desc(schema.leases.createdAt));
+  const today = riyadhDate();
+  return rows.map(({ l, supplier, client }) => {
+    const due = nextSupplierDue(l);
+    return {
+      ...l, supplierName: supplier, clientName: client,
+      nextDue: due, overdue: !!(due?.date && due.date < today),
+      istimaraSoon: !!(l.istimaraExpiry && l.istimaraExpiry <= addDays(today, 30)),
+    };
+  });
+}
+
+export async function getLease(id: string) {
+  if (!isUuid(id)) return null;
+  const [row] = await db.select({ l: schema.leases, supplier: schema.leaseSuppliers.name, client: schema.clients.name })
+    .from(schema.leases)
+    .leftJoin(schema.leaseSuppliers, eq(schema.leaseSuppliers.id, schema.leases.supplierId))
+    .leftJoin(schema.clients, eq(schema.clients.id, schema.leases.clientId))
+    .where(eq(schema.leases.id, id));
+  if (!row) return null;
+  const [payments, events, files, accNames] = await Promise.all([
+    db.select().from(schema.leasePayments).where(eq(schema.leasePayments.leaseId, id)).orderBy(desc(schema.leasePayments.createdAt)),
+    db.select().from(schema.leaseEvents).where(eq(schema.leaseEvents.leaseId, id)).orderBy(desc(schema.leaseEvents.eventDate)),
+    db.select({ id: schema.attachments.id, filename: schema.attachments.filename, mime: schema.attachments.mime, size: schema.attachments.size, createdAt: schema.attachments.createdAt })
+      .from(schema.attachments).where(and(eq(schema.attachments.entityType, "lease"), eq(schema.attachments.entityId, id))).orderBy(desc(schema.attachments.createdAt)),
+    accountNames(),
+  ]);
+  return { ...row.l, supplierName: row.supplier, clientName: row.client, payments, events, files, accNames, nextDue: nextSupplierDue(row.l) };
+}
+
+/* ───────────── Money out: supplier payments & vendor costs ───────────── */
+
+/** Post a bank outflow (direction out, kind lease) and return its id. Debits the chosen bank; shows in movements. */
+async function postBankOut(tx: Tx, account: string, amount: number, kind: string, note: string, date: string, actorId: string): Promise<string> {
+  const [row] = await tx.insert(schema.bankTransactions).values({ account, direction: "out", kind, amount, note, txnDate: date, recordedBy: actorId }).returning({ id: schema.bankTransactions.id });
+  return row.id;
+}
+
+/** Record a payment to the lease partner — one month or several (an advance). Debits the bank, advances the schedule. */
+export async function paySupplier(leaseId: string, input: { months: number; amount: number; account: string; date: string; reference?: string | null; note?: string | null }, actorId: string) {
+  if (!isUuid(leaseId)) throw new Error("Lease not found");
+  if (!(await isValidAccount(input.account))) throw new Error("Choose which bank the payment came from");
+  if (input.amount <= 0) throw new Error("Enter the amount paid");
+  const months = Math.max(1, Math.floor(input.months || 1));
+  await db.transaction(async (tx) => {
+    const [l] = await tx.select().from(schema.leases).where(eq(schema.leases.id, leaseId)).for("update");
+    if (!l) throw new Error("Lease not found");
+    const names = await accountNames();
+    const txnId = await postBankOut(tx, input.account, input.amount, "lease", `Lease ${l.ref} · supplier ${months > 1 ? `${months} months` : "1 month"}${input.reference ? ` · ${input.reference}` : ""}`, input.date, actorId);
+    await tx.insert(schema.leasePayments).values({ leaseId, months, amount: input.amount, paidDate: input.date, account: input.account, reference: input.reference ?? null, bankTxnId: txnId, status: "paid", recordedBy: actorId, note: input.note ?? null });
+    await tx.update(schema.leases).set({ supplierPaidThroughMonth: l.supplierPaidThroughMonth + months, updatedAt: new Date() }).where(eq(schema.leases.id, leaseId));
+    await audit(tx, { actorId, action: "lease.supplier_paid", entityType: "lease", entityId: leaseId, entityRef: l.ref,
+      summary: `Paid ${names[input.account] ?? input.account} SAR ${sar(input.amount)} to the lease partner for ${l.ref} (${months} month${months > 1 ? "s" : ""})` });
+  });
+}
+
+/* ───────────── Client billing (raise a sale) ───────────── */
+
+/** Raise one month of the lease to the client as a corporate sale, through the usual credit rules. */
+export async function billClientMonth(leaseId: string, actorId: string) {
+  if (!isUuid(leaseId)) throw new Error("Lease not found");
+  return db.transaction(async (tx) => {
+    const [l] = await tx.select().from(schema.leases).where(eq(schema.leases.id, leaseId)).for("update");
+    if (!l) throw new Error("Lease not found");
+    if (!l.clientId) throw new Error("Assign a client to this lease before billing");
+    if (l.clientMonthly <= 0) throw new Error("Set the client's monthly price first");
+    if (l.clientBilledThroughMonth >= l.clientTermMonths) throw new Error("Every month of this lease is already billed to the client");
+    const [client] = await tx.select().from(schema.clients).where(eq(schema.clients.id, l.clientId)).for("update");
+    const s = await getSettings(tx);
+    const month = l.clientBilledThroughMonth + 1;
+    const vat = Math.round(l.clientMonthly * 0.15);
+    const sellPrice = l.clientMonthly + vat;
+    const netCost = l.supplierMonthly + Math.round(l.supplierMonthly * 0.15);
+    const bdate = businessDate(new Date(), s.closeHour);
+    const exposure = await clientExposure(tx, client.id);
+    const needsCredit = client.type !== "contracted" || exposure + sellPrice > client.creditLimit;
+    const [{ rate }] = await tx.select({ rate: schema.users.commissionBps }).from(schema.users).where(eq(schema.users.id, actorId));
+    const ref = await nextRef(tx, "S", 10000);
+    const [b] = await tx.insert(schema.bookings).values({
+      ref, channel: "corporate", account: null, serviceType: "transport", clientId: client.id,
+      passengers: client.name, paxCount: 1, travellers: [],
+      description: `Lease ${l.ref} · month ${month} of ${l.clientTermMonths} · ${vehicleLabel(l)}`.slice(0, 200),
+      supplier: l.supplierId ? "lease partner" : null, supplierReviewed: true, supplierPaid: true, commissionBps: rate,
+      netCost, sellPrice, vatAmount: vat, status: needsCredit ? "awaiting_credit" : "pending_issue",
+      onCredit: true, dueDate: addDays(bdate, l.clientBillOffsetDays || client.paymentTermsDays || 30), businessDate: bdate, preparedBy: actorId,
+    }).returning();
+    await tx.update(schema.leases).set({ clientBilledThroughMonth: month, updatedAt: new Date() }).where(eq(schema.leases.id, leaseId));
+    await audit(tx, { actorId, action: "booking.created", entityType: "booking", entityId: b.id, entityRef: ref,
+      summary: `Billed lease ${l.ref} month ${month}/${l.clientTermMonths} as ${ref} · sell ${sar(sellPrice)} incl. VAT` });
+    let approvalRef: string | null = null;
+    if (needsCredit) {
+      const reason = client.type === "contracted"
+        ? `Over contract limit: exposure ${sar(exposure)} + ${sar(sellPrice)} > limit ${sar(client.creditLimit)}`
+        : `Lease billed on credit for a client without a contract`;
+      const req = await createApproval(tx, { kind: "credit", entityType: "booking", entityId: b.id, title: `Credit for ${client.name} · ${ref}`, amount: sellPrice, routeAmount: exposure + sellPrice, reason, requestedBy: actorId });
+      await tx.update(schema.bookings).set({ creditApprovalId: req.id }).where(eq(schema.bookings.id, b.id));
+      approvalRef = req.ref;
+    }
+    return { ref, approvalRef };
+  });
+}
+
+/* ───────────── Incidents (tickets, repairs, maintenance) ───────────── */
+
+export type EventInput = {
+  type: string; eventDate: string; description: string; ticketNo: string | null; included: boolean;
+  supplierCost: number; supplierPaid: boolean; supplierAccount: string | null;
+  clientCharge: number; note: string | null;
+};
+
+/**
+ * Record an incident. If we paid a vendor (supplierPaid), post a bank outflow. If we charge the client
+ * (clientCharge > 0), raise a transport sale so it lands in receivables. Both are optional and independent.
+ */
+export async function recordEvent(leaseId: string, input: EventInput, actorId: string) {
+  if (!isUuid(leaseId)) throw new Error("Lease not found");
+  if (!input.description.trim()) throw new Error("Describe what happened");
+  if (!(EVENT_TYPES as readonly string[]).includes(input.type)) throw new Error("Choose the incident type");
+  if (input.supplierPaid && input.supplierCost > 0 && !(await isValidAccount(input.supplierAccount ?? ""))) throw new Error("Choose which bank paid the vendor");
+  return db.transaction(async (tx) => {
+    const [l] = await tx.select().from(schema.leases).where(eq(schema.leases.id, leaseId)).for("update");
+    if (!l) throw new Error("Lease not found");
+    let supplierBankTxnId: string | null = null;
+    if (input.supplierPaid && input.supplierCost > 0) {
+      supplierBankTxnId = await postBankOut(tx, input.supplierAccount!, input.supplierCost, "lease_cost", `Lease ${l.ref} · ${input.type} · ${input.description.slice(0, 60)}`, input.eventDate, actorId);
+    }
+    let clientBookingId: string | null = null;
+    if (input.clientCharge > 0) {
+      if (!l.clientId) throw new Error("Assign a client before charging them for an incident");
+      const [client] = await tx.select().from(schema.clients).where(eq(schema.clients.id, l.clientId));
+      const [{ rate }] = await tx.select({ rate: schema.users.commissionBps }).from(schema.users).where(eq(schema.users.id, actorId));
+      const bdate = businessDate(new Date(), (await getSettings(tx)).closeHour);
+      const ref = await nextRef(tx, "S", 10000);
+      const [b] = await tx.insert(schema.bookings).values({
+        ref, channel: "corporate", account: null, serviceType: "transport", clientId: client.id, passengers: client.name, paxCount: 1, travellers: [],
+        description: `Lease ${l.ref} · ${input.type.replace("_", " ")} · ${input.description}`.slice(0, 200),
+        supplier: "lease partner", supplierReviewed: true, supplierPaid: true, commissionBps: rate,
+        netCost: input.included ? 0 : input.supplierCost, sellPrice: input.clientCharge, status: "pending_issue",
+        onCredit: true, dueDate: addDays(bdate, l.clientBillOffsetDays || client.paymentTermsDays || 30), businessDate: bdate, preparedBy: actorId,
+      }).returning();
+      clientBookingId = b.id;
+      await audit(tx, { actorId, action: "booking.created", entityType: "booking", entityId: b.id, entityRef: ref, summary: `Charged lease ${l.ref} ${input.type.replace("_", " ")} to ${client.name} as ${ref} · ${sar(input.clientCharge)}` });
+    }
+    const [ev] = await tx.insert(schema.leaseEvents).values({
+      leaseId, type: input.type, eventDate: input.eventDate, description: input.description.trim(), ticketNo: input.ticketNo?.trim() || null,
+      included: input.included, supplierCost: input.supplierCost, supplierPaid: input.supplierPaid && input.supplierCost > 0,
+      supplierAccount: supplierBankTxnId ? input.supplierAccount : null, supplierBankTxnId,
+      clientCharge: input.clientCharge, clientBookingId, recordedBy: actorId, note: input.note?.trim() || null,
+    }).returning();
+    await audit(tx, { actorId, action: "lease.event_added", entityType: "lease", entityId: leaseId, entityRef: l.ref,
+      summary: `${input.type.replace("_", " ")} on ${l.ref}: ${input.description.slice(0, 80)}${input.clientCharge > 0 ? ` · charged ${sar(input.clientCharge)}` : input.included ? " · included" : ""}` });
+    return ev.id;
+  });
+}
+
+/** Clients + lease partners for the pickers. */
+export async function leasePickers() {
+  const [clients, suppliers] = await Promise.all([
+    db.select({ id: schema.clients.id, name: schema.clients.name, type: schema.clients.type }).from(schema.clients).orderBy(asc(schema.clients.name)),
+    leaseSupplierList(),
+  ]);
+  return { clients, suppliers };
+}

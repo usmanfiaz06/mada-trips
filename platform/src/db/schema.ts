@@ -835,3 +835,92 @@ export const vaultAccess = pgTable("vault_access", {
   grantedBy: uuid("granted_by").references(() => users.id),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("vault_access_once").on(t.itemId, t.userId), index("vault_access_user_idx").on(t.userId)]);
+
+/* ───────────── Vehicle leasing (fleet lease-in) ─────────────
+ * Vehicles Mada leases IN from external partners and assigns to clients. The supplier side (who we lease from,
+ * the payment schedule and advances) lives here; money we pay out posts a bank_transactions row (kind 'lease')
+ * so the bank balance stays right, and money we charge the client is raised as a transport booking so it flows
+ * into receivables like any other sale. */
+export const leaseSuppliers = pgTable("lease_suppliers", {
+  id: id(),
+  name: text("name").notNull(),
+  contact: text("contact"),
+  phone: text("phone"),
+  notes: text("notes"),
+  active: boolean("active").notNull().default(true),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: createdAt(),
+});
+
+export const leases = pgTable("leases", {
+  id: id(),
+  ref: text("ref").notNull().unique(),                 // LSE-1001
+  status: text("status").notNull().default("active"),  // draft | active | ended | terminated
+  supplierId: uuid("supplier_id").references(() => leaseSuppliers.id), // who we lease the car IN from
+  clientId: uuid("client_id").references(() => clients.id),            // who it's assigned to (e.g. KEO)
+  portalRequestId: uuid("portal_request_id").references((): AnyPgColumn => portalRequests.id), // optional link to a portal lease
+  vehicleId: uuid("vehicle_id").references(() => vehicles.id),         // optional catalog link
+  // Physical vehicle
+  make: text("make"), model: text("model"), year: integer("year"), color: text("color"),
+  plate: text("plate"),                               // number plate
+  istimara: text("istimara"),                         // registration (istimara) number
+  istimaraExpiry: date("istimara_expiry"),
+  vin: text("vin"),
+  // Assigned driver
+  driverName: text("driver_name"), driverPhone: text("driver_phone"), driverIdNo: text("driver_id_no"),
+  // Supplier (lease-in) terms
+  supplierMonthly: money("supplier_monthly").notNull().default(0),
+  termMonths: integer("term_months").notNull().default(12),
+  startDate: date("start_date"),
+  endDate: date("end_date"),
+  supplierBillDay: integer("supplier_bill_day").notNull().default(1),   // day of month the supplier payment is due
+  supplierPaidThroughMonth: integer("supplier_paid_through_month").notNull().default(0), // advances: months already paid
+  // Client (sub-lease) terms
+  clientMonthly: money("client_monthly").notNull().default(0),
+  clientTermMonths: integer("client_term_months").notNull().default(12),
+  clientBillOffsetDays: integer("client_bill_offset_days").notNull().default(30), // "client pays N days later"
+  clientBilledThroughMonth: integer("client_billed_through_month").notNull().default(0),
+  note: text("note"),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("leases_status_idx").on(t.status), index("leases_client_idx").on(t.clientId), index("leases_supplier_idx").on(t.supplierId)]);
+
+// Money we pay the lease partner — one row per payment; an advance covers several months (months > 1).
+export const leasePayments = pgTable("lease_payments", {
+  id: id(),
+  leaseId: uuid("lease_id").notNull().references(() => leases.id, { onDelete: "cascade" }),
+  months: integer("months").notNull().default(1),    // how many lease months this payment covers
+  amount: money("amount").notNull(),
+  dueDate: date("due_date"),
+  paidDate: date("paid_date"),                        // null = scheduled/upcoming
+  account: text("account"),                           // bank the money left (null until paid)
+  reference: text("reference"),
+  bankTxnId: uuid("bank_txn_id"),                     // the bank_transactions row this posted
+  status: text("status").notNull().default("paid"),   // paid | scheduled | cancelled
+  recordedBy: uuid("recorded_by").references(() => users.id),
+  note: text("note"),
+  createdAt: createdAt(),
+}, (t) => [index("lease_payments_lease_idx").on(t.leaseId)]);
+
+// Incidents on a leased car: tickets/fines, repairs, maintenance. Each can be included (no cost), paid to a
+// vendor from a bank, and/or charged on to the client (which raises a transport booking).
+export const leaseEvents = pgTable("lease_events", {
+  id: id(),
+  leaseId: uuid("lease_id").notNull().references(() => leases.id, { onDelete: "cascade" }),
+  type: text("type").notNull(),                       // traffic_ticket | repair | maintenance | accident | toll | fine | other
+  eventDate: date("event_date").notNull(),
+  description: text("description").notNull(),
+  ticketNo: text("ticket_no"),
+  included: boolean("included").notNull().default(false), // covered by the lease — no cost to us
+  supplierCost: money("supplier_cost").notNull().default(0), // what we paid a vendor/supplier
+  supplierPaid: boolean("supplier_paid").notNull().default(false),
+  supplierAccount: text("supplier_account"),
+  supplierBankTxnId: uuid("supplier_bank_txn_id"),
+  clientCharge: money("client_charge").notNull().default(0),  // what we bill the client
+  clientBookingId: uuid("client_booking_id").references(() => bookings.id),
+  status: text("status").notNull().default("open"),   // open | closed
+  recordedBy: uuid("recorded_by").references(() => users.id),
+  note: text("note"),
+  createdAt: createdAt(),
+}, (t) => [index("lease_events_lease_idx").on(t.leaseId)]);

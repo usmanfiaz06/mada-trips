@@ -5,7 +5,7 @@ import type { CurrentUser } from "./auth";
 import { eligibleApprovers } from "./approvals";
 import { isUuid } from "./security";
 
-export const RECORD_TYPES = ["booking", "expense", "client", "approval", "close", "settlement", "user", "task", "lead"] as const;
+export const RECORD_TYPES = ["booking", "expense", "client", "approval", "close", "settlement", "user", "task", "lead", "lease"] as const;
 export type RecordType = (typeof RECORD_TYPES)[number];
 
 /**
@@ -53,6 +53,11 @@ export async function canViewRecord(u: CurrentUser, type: string, id: string): P
       const [l] = await db.select({ id: schema.leads.id }).from(schema.leads).where(eq(schema.leads.id, id));
       return !!l;
     }
+    case "lease": {
+      if (!p.has("leases.manage")) return false;
+      const [l] = await db.select({ id: schema.leases.id }).from(schema.leases).where(eq(schema.leases.id, id));
+      return !!l;
+    }
     case "document": {
       if (!p.has("documents.issue")) return false;
       const [d] = await db.select({ id: schema.documents.id }).from(schema.documents).where(eq(schema.documents.id, id));
@@ -87,12 +92,13 @@ export async function recordLabel(type: string, id: string): Promise<string | nu
     case "task": return (await db.select({ l: schema.tasks.ref }).from(schema.tasks).where(eq(schema.tasks.id, id)))[0]?.l ?? null;
     case "lead": return (await db.select({ l: schema.leads.ref }).from(schema.leads).where(eq(schema.leads.id, id)))[0]?.l ?? null;
     case "user": return (await db.select({ l: schema.users.name }).from(schema.users).where(eq(schema.users.id, id)))[0]?.l ?? null;
+    case "lease": return (await db.select({ l: schema.leases.ref }).from(schema.leases).where(eq(schema.leases.id, id)))[0]?.l ?? null;
     default: return null;
   }
 }
 
 /** Where each record lives, so revalidation never uses a browser-supplied path. */
 export function recordPath(type: string, id: string): string {
-  const base: Record<string, string> = { booking: "sales", expense: "expenses", client: "clients", approval: "approvals", settlement: "settlement", user: "team", task: "tasks", lead: "leads" };
+  const base: Record<string, string> = { booking: "sales", expense: "expenses", client: "clients", approval: "approvals", settlement: "settlement", user: "team", task: "tasks", lead: "leads", lease: "leases" };
   return base[type] ? `/adminwork/${base[type]}/${id}` : "/adminwork";
 }
