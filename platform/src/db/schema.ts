@@ -894,7 +894,8 @@ export const leases = pgTable("leases", {
 export const leasePayments = pgTable("lease_payments", {
   id: id(),
   leaseId: uuid("lease_id").notNull().references(() => leases.id, { onDelete: "cascade" }),
-  months: integer("months").notNull().default(1),    // how many lease months this payment covers
+  months: integer("months").notNull().default(1),    // how many lease months this payment covers (rent only)
+  kind: text("kind").notNull().default("rent"),       // rent | deposit | penalty | other | refund (refund = money back in)
   amount: money("amount").notNull(),
   dueDate: date("due_date"),
   paidDate: date("paid_date"),                        // null = scheduled/upcoming

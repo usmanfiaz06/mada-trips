@@ -212,13 +212,16 @@ export async function getLease(id: string) {
       .orderBy(sql`${schema.leaseVehicles.assignedTo} IS NULL DESC`, sql`${schema.leaseVehicles.assignedFrom} DESC NULLS LAST`, desc(schema.leaseVehicles.createdAt)),
   ]);
   // Group split payment lines of one payment together for display.
-  const groups = new Map<string, { key: string; date: string | null; months: number; total: number; accounts: string[]; by: string | null }>();
+  const groups = new Map<string, { key: string; date: string | null; months: number; kind: string; total: number; accounts: string[]; by: string | null }>();
+  let depositHeld = 0;
   for (const { p, by } of payments) {
+    if (p.kind === "deposit") depositHeld += p.amount; else if (p.kind === "refund") depositHeld -= p.amount;
     const key = p.groupId ?? p.id;
-    const g = groups.get(key) ?? { key, date: p.paidDate, months: p.months, total: 0, accounts: [], by: by ?? null };
+    const g = groups.get(key) ?? { key, date: p.paidDate, months: p.months, kind: p.kind, total: 0, accounts: [], by: by ?? null };
     g.total += p.amount; if (p.account && !g.accounts.includes(p.account)) g.accounts.push(p.account);
     groups.set(key, g);
   }
+  depositHeld = Math.max(0, depositHeld);
   const today = riyadhDate();
   const inv = invoices.map((b) => ({ ...b, sell_price: Number(b.sell_price), paid: Number(b.paid), owed: Number(b.sell_price) - Number(b.paid), overdue: !!(b.due_date && b.due_date < today && Number(b.sell_price) > Number(b.paid) && b.status !== "void" && b.status !== "refunded") }));
   const billedTotal = inv.reduce((a, b) => a + (b.status === "void" ? 0 : b.sell_price), 0);
@@ -230,7 +233,7 @@ export async function getLease(id: string) {
     ...row.l, supplierName: row.supplier, clientName: row.client, events, files, accNames, nextDue: nextSupplierDue(row.l),
     nextClientBill: nextClientDue(row.l), clientDueMonths: clientMonthsDue(row.l, today),
     paymentGroups: [...groups.values()], invoices: inv, billedTotal, collectedTotal, outstandingTotal: billedTotal - collectedTotal,
-    drivers, vehicles, currentVehicle, activeDrivers, today, docSoon: soon,
+    drivers, vehicles, currentVehicle, activeDrivers, today, docSoon: soon, depositHeld,
   };
 }
 
@@ -242,19 +245,28 @@ async function postBankOut(tx: Tx, account: string, amount: number, kind: string
   return row.id;
 }
 
+/** Post a bank inflow (money back from the partner). Credits the chosen bank; shows in movements. */
+async function postBankIn(tx: Tx, account: string, amount: number, kind: string, note: string, date: string, actorId: string): Promise<string> {
+  const [row] = await tx.insert(schema.bankTransactions).values({ account, direction: "in", kind, amount, note, txnDate: date, recordedBy: actorId }).returning({ id: schema.bankTransactions.id });
+  return row.id;
+}
+
+export const PAYMENT_KINDS = ["rent", "deposit", "penalty", "other"] as const;
+const KIND_LABEL: Record<string, string> = { rent: "rent", deposit: "deposit", penalty: "penalty", other: "payment", refund: "refund" };
 export type PaySource = { account: string; amount: number };
 
 /**
- * Record a payment to the lease partner — one month or several (an advance), and split across one or more bank
- * accounts (e.g. part from BSF, part from Alrajhi). Each source debits its bank; the schedule advances once.
+ * Record a payment to the lease partner, split across one or more bank accounts. `kind` is rent (the default —
+ * advances the paid-through schedule by `months`), or a deposit / penalty / other that does NOT consume the term.
  * `paidBy` records who physically made the payment.
  */
-export async function paySupplier(leaseId: string, input: { months: number; sources: PaySource[]; paidBy?: string | null; date: string; reference?: string | null; note?: string | null }, actorId: string) {
+export async function paySupplier(leaseId: string, input: { kind?: string; months: number; sources: PaySource[]; paidBy?: string | null; date: string; reference?: string | null; note?: string | null }, actorId: string) {
   if (!isUuid(leaseId)) throw new Error("Lease not found");
+  const kind = (PAYMENT_KINDS as readonly string[]).includes(input.kind ?? "rent") ? (input.kind ?? "rent") : "rent";
   const sources = input.sources.filter((s) => s.amount > 0);
   if (!sources.length) throw new Error("Enter the amount paid");
   for (const s of sources) if (!(await isValidAccount(s.account))) throw new Error("Choose which bank each payment came from");
-  const months = Math.max(1, Math.floor(input.months || 1));
+  const months = kind === "rent" ? Math.max(1, Math.floor(input.months || 1)) : 0;
   const total = sources.reduce((a, s) => a + s.amount, 0);
   const paidBy = input.paidBy && isUuid(input.paidBy) ? input.paidBy : null;
   await db.transaction(async (tx) => {
@@ -262,17 +274,68 @@ export async function paySupplier(leaseId: string, input: { months: number; sour
     if (!l) throw new Error("Lease not found");
     const names = await accountNames();
     const groupId = randomUUID();
+    const label = KIND_LABEL[kind] ?? kind;
     const parts: string[] = [];
     for (const s of sources) {
-      const txnId = await postBankOut(tx, s.account, s.amount, "lease", `Lease ${l.ref} · supplier ${months > 1 ? `${months} months` : "1 month"}${input.reference ? ` · ${input.reference}` : ""}`, input.date, actorId);
-      await tx.insert(schema.leasePayments).values({ leaseId, months, amount: s.amount, paidDate: input.date, account: s.account, reference: input.reference ?? null, bankTxnId: txnId, status: "paid", paidBy, groupId, recordedBy: actorId, note: input.note ?? null });
+      const note = kind === "rent" ? `Lease ${l.ref} · supplier ${months > 1 ? `${months} months` : "1 month"}` : `Lease ${l.ref} · ${label}`;
+      const txnId = await postBankOut(tx, s.account, s.amount, "lease", `${note}${input.reference ? ` · ${input.reference}` : ""}`, input.date, actorId);
+      await tx.insert(schema.leasePayments).values({ leaseId, kind, months, amount: s.amount, paidDate: input.date, account: s.account, reference: input.reference ?? null, bankTxnId: txnId, status: "paid", paidBy, groupId, recordedBy: actorId, note: input.note ?? null });
       parts.push(`${sar(s.amount)} ${names[s.account] ?? s.account}`);
     }
-    await tx.update(schema.leases).set({ supplierPaidThroughMonth: l.supplierPaidThroughMonth + months, updatedAt: new Date() }).where(eq(schema.leases.id, leaseId));
+    if (months > 0) await tx.update(schema.leases).set({ supplierPaidThroughMonth: l.supplierPaidThroughMonth + months, updatedAt: new Date() }).where(eq(schema.leases.id, leaseId));
     const byName = paidBy ? (await tx.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, paidBy)))[0]?.name : null;
     await audit(tx, { actorId, action: "lease.supplier_paid", entityType: "lease", entityId: leaseId, entityRef: l.ref,
-      summary: `Paid SAR ${sar(total)} to the lease partner for ${l.ref} (${months} month${months > 1 ? "s" : ""}): ${parts.join(" + ")}${byName ? ` · by ${byName}` : ""}` });
+      summary: `Paid SAR ${sar(total)} to the lease partner for ${l.ref} (${kind === "rent" ? `${months} month${months > 1 ? "s" : ""}` : label}): ${parts.join(" + ")}${byName ? ` · by ${byName}` : ""}` });
   });
+}
+
+/** Record money BACK from the lease partner (deposit returned, overpayment). Credits the chosen bank. */
+export async function recordPartnerRefund(leaseId: string, input: { amount: number; account: string; date: string; reference?: string | null; note?: string | null }, actorId: string) {
+  if (!isUuid(leaseId)) throw new Error("Lease not found");
+  if (input.amount <= 0) throw new Error("Enter the refund amount");
+  if (!(await isValidAccount(input.account))) throw new Error("Choose which bank received the refund");
+  await db.transaction(async (tx) => {
+    const [l] = await tx.select({ ref: schema.leases.ref }).from(schema.leases).where(eq(schema.leases.id, leaseId));
+    if (!l) throw new Error("Lease not found");
+    const txnId = await postBankIn(tx, input.account, input.amount, "lease_refund", `Lease ${l.ref} · partner refund${input.reference ? ` · ${input.reference}` : ""}`, input.date, actorId);
+    await tx.insert(schema.leasePayments).values({ leaseId, kind: "refund", months: 0, amount: input.amount, paidDate: input.date, account: input.account, reference: input.reference ?? null, bankTxnId: txnId, status: "paid", recordedBy: actorId, note: input.note ?? null });
+    const names = await accountNames();
+    await audit(tx, { actorId, action: "lease.partner_refund", entityType: "lease", entityId: leaseId, entityRef: l.ref, summary: `Partner refunded SAR ${sar(input.amount)} on ${l.ref} into ${names[input.account] ?? input.account}` });
+  });
+}
+
+/**
+ * End or terminate a lease: set the status and return date, stop auto-billing, close the current car and all
+ * active drivers, and optionally refund the deposit still held back to a bank.
+ */
+export async function endLease(leaseId: string, input: { status: string; returnDate: string; refundDeposit: boolean; refundAccount?: string | null; refundAmount?: number | null; note?: string | null }, actorId: string) {
+  if (!isUuid(leaseId)) throw new Error("Lease not found");
+  const status = input.status === "terminated" ? "terminated" : "ended";
+  await db.transaction(async (tx) => {
+    const [l] = await tx.select().from(schema.leases).where(eq(schema.leases.id, leaseId)).for("update");
+    if (!l) throw new Error("Lease not found");
+    const held = await depositHeldFor(tx, leaseId);
+    if (input.refundDeposit) {
+      const amount = Math.min(input.refundAmount && input.refundAmount > 0 ? input.refundAmount : held, held);
+      if (amount > 0) {
+        if (!(await isValidAccount(input.refundAccount ?? ""))) throw new Error("Choose which bank the deposit refund goes to");
+        const txnId = await postBankIn(tx, input.refundAccount!, amount, "lease_refund", `Lease ${l.ref} · deposit returned`, input.returnDate, actorId);
+        await tx.insert(schema.leasePayments).values({ leaseId, kind: "refund", months: 0, amount, paidDate: input.returnDate, account: input.refundAccount!, bankTxnId: txnId, status: "paid", recordedBy: actorId, note: "deposit returned on end of lease" });
+      }
+    }
+    await tx.update(schema.leaseVehicles).set({ assignedTo: input.returnDate }).where(and(eq(schema.leaseVehicles.leaseId, leaseId), sql`${schema.leaseVehicles.assignedTo} IS NULL`));
+    await tx.update(schema.leaseDrivers).set({ assignedTo: input.returnDate }).where(and(eq(schema.leaseDrivers.leaseId, leaseId), sql`${schema.leaseDrivers.assignedTo} IS NULL`));
+    await tx.update(schema.leases).set({ status, endDate: input.returnDate, autoBill: false, note: input.note?.trim() ? input.note.trim() : l.note, updatedAt: new Date() }).where(eq(schema.leases.id, leaseId));
+    await audit(tx, { actorId, action: "lease.ended", entityType: "lease", entityId: leaseId, entityRef: l.ref, summary: `${status === "terminated" ? "Terminated" : "Ended"} lease ${l.ref} on ${input.returnDate}${input.refundDeposit && held > 0 ? ` · deposit ${sar(held)} returned` : ""}` });
+  });
+}
+
+/** Net deposit still held with the partner = deposits paid − refunds received. */
+async function depositHeldFor(q: Tx | typeof db, leaseId: string): Promise<number> {
+  const [r] = await q.execute<{ held: number }>(sql`
+    SELECT coalesce(SUM(CASE WHEN kind='deposit' THEN amount WHEN kind='refund' THEN -amount ELSE 0 END),0)::bigint AS held
+    FROM lease_payments WHERE lease_id = ${leaseId}`);
+  return Math.max(0, Number(r?.held ?? 0));
 }
 
 /* ───────────── Client billing (raise a sale) ───────────── */
@@ -559,11 +622,15 @@ export async function leaseReminders(q: typeof db | Tx = db) {
     .where(eq(schema.leases.status, "active"));
   const supplierDue: { id: string; ref: string; supplier: string | null; amount: number; date: string | null; overdue: boolean }[] = [];
   const clientDue: { id: string; ref: string; client: string | null; months: number; amount: number; date: string | null }[] = [];
+  const ending: { id: string; ref: string; client: string | null; endDate: string; past: boolean }[] = [];
   for (const { l, supplier, client } of active) {
     const due = nextSupplierDue(l);
     if (due?.date && due.date <= soon7) supplierDue.push({ id: l.id, ref: l.ref, supplier, amount: l.supplierMonthly, date: due.date, overdue: due.date < today });
     const cDue = clientMonthsDue(l, today);
     if (cDue > 0) clientDue.push({ id: l.id, ref: l.ref, client, months: cDue, amount: l.clientMonthly * cDue, date: nextClientDue(l)?.date ?? null });
+    // Nearing the end of its term — prompt a renewal. Use the explicit end date, else the start + term.
+    const end = l.endDate || (l.startDate ? addMonthsIso(l.startDate, l.termMonths) : null);
+    if (end && end <= soon30) ending.push({ id: l.id, ref: l.ref, client, endDate: end, past: end < today });
   }
   // Current car's documents on active leases.
   const veh = await q.execute<{ lease_id: string; ref: string; plate: string | null; istimara_expiry: string | null; insurance_expiry: string | null }>(sql`
@@ -588,7 +655,7 @@ export async function leaseReminders(q: typeof db | Tx = db) {
     if (d.license_expiry && d.license_expiry <= soon30) driverDoc.push({ id: d.lease_id, ref: d.ref, name: d.name, kind: "licence", expiry: d.license_expiry, expired: d.license_expiry < today });
     if (d.id_expiry && d.id_expiry <= soon30) driverDoc.push({ id: d.lease_id, ref: d.ref, name: d.name, kind: "iqama", expiry: d.id_expiry, expired: d.id_expiry < today });
   }
-  return { supplierDue, clientDue, istimara, insurance, driverDoc };
+  return { supplierDue, clientDue, istimara, insurance, driverDoc, ending };
 }
 
 /** Clients + lease partners for the pickers. */

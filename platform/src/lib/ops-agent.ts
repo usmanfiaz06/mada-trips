@@ -76,12 +76,13 @@ export async function buildFindings(q: typeof db | Tx = db): Promise<OpsFinding[
 
   // 8. Vehicle leases: supplier payments due/overdue, client months due but unbilled, and expiring documents on
   //    the current car (istimara, insurance) and active drivers (licence, iqama) — substitutes covered.
-  const { supplierDue, clientDue, istimara, insurance, driverDoc } = await leaseReminders(q);
+  const { supplierDue, clientDue, istimara, insurance, driverDoc, ending } = await leaseReminders(q);
   for (const d of supplierDue.slice(0, CAP)) out.push({ kind: "lease_due", severity: d.overdue ? "urgent" : "warn", title: `Lease payment due · ${d.ref}`, detail: `Pay ${d.supplier ?? "the partner"} SAR ${sar(d.amount)}${d.date ? ` (${d.overdue ? "overdue since" : "due"} ${d.date})` : ""}`, linkType: "lease", linkId: d.id, amount: d.amount });
   for (const c of clientDue.slice(0, CAP)) out.push({ kind: "lease_unbilled", severity: "warn", title: `Lease month to bill · ${c.ref}`, detail: `${c.client ?? "Client"}: ${c.months} month${c.months > 1 ? "s" : ""} due but not billed — SAR ${sar(c.amount)}${c.date ? ` (from ${c.date})` : ""}`, linkType: "lease", linkId: c.id, amount: c.amount });
   for (const i of istimara.slice(0, CAP)) out.push({ kind: "lease_istimara", severity: i.expired ? "urgent" : "warn", title: `Istimara ${i.expired ? "expired" : "expiring"} · ${i.ref}`, detail: `${i.plate ?? "Vehicle"} registration ${i.expired ? "expired" : "expires"} ${i.expiry}`, linkType: "lease", linkId: i.id });
   for (const i of insurance.slice(0, CAP)) out.push({ kind: "lease_insurance", severity: i.expired ? "urgent" : "warn", title: `Insurance ${i.expired ? "expired" : "expiring"} · ${i.ref}`, detail: `${i.plate ?? "Vehicle"} insurance ${i.expired ? "expired" : "expires"} ${i.expiry}`, linkType: "lease", linkId: i.id });
   for (const d of driverDoc.slice(0, CAP)) out.push({ kind: "lease_driverdoc", severity: d.expired ? "urgent" : "warn", title: `Driver ${d.kind} ${d.expired ? "expired" : "expiring"} · ${d.ref}`, detail: `${d.name}'s ${d.kind} ${d.expired ? "expired" : "expires"} ${d.expiry}`, linkType: "lease", linkId: d.id });
+  for (const e of ending.slice(0, CAP)) out.push({ kind: "lease_ending", severity: e.past ? "warn" : "info", title: `Lease ${e.past ? "overdue to close" : "ending"} · ${e.ref}`, detail: `${e.client ?? "Lease"} term ${e.past ? "ended" : "ends"} ${e.endDate} — renew, extend or close it`, linkType: "lease", linkId: e.id });
 
   return out;
 }

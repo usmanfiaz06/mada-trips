@@ -8,7 +8,8 @@ import { riyadhDate } from "@/lib/dates";
 import { isIsoDate } from "@/lib/security";
 import {
   createLease, updateLease, createLeaseSupplier, updateLeaseSupplier, paySupplier, billClientMonth, recordEvent,
-  addDriver, endDriver, setPrimaryDriver, changeVehicle, type LeaseInput, type EventInput, type DriverInput, type VehicleInput,
+  addDriver, endDriver, setPrimaryDriver, changeVehicle, recordPartnerRefund, endLease,
+  type LeaseInput, type EventInput, type DriverInput, type VehicleInput,
 } from "@/lib/leases";
 
 const amt = (fd: FormData, k: string) => { const v = optStr(fd, k); return v ? Math.max(0, toHalalas(v)) : 0; };
@@ -73,10 +74,30 @@ export async function paySupplierAction(_: ActionState, fd: FormData): Promise<A
     const a = amt(fd, "amount"); if (a > 0) sources = [{ account: str(fd, "account"), amount: a }];
   }
   try {
-    await paySupplier(leaseId, { months: intOf(fd, "months", 1), sources, paidBy: optStr(fd, "paidBy") ?? null, date: optStr(fd, "date") || riyadhDate(), reference: optStr(fd, "reference"), note: optStr(fd, "note") }, u.id);
+    await paySupplier(leaseId, { kind: optStr(fd, "kind") ?? "rent", months: intOf(fd, "months", 1), sources, paidBy: optStr(fd, "paidBy") ?? null, date: optStr(fd, "date") || riyadhDate(), reference: optStr(fd, "reference"), note: optStr(fd, "note") }, u.id);
   } catch (e) { return toState(e); }
   revalidatePath(`/adminwork/leases/${leaseId}`); revalidatePath("/adminwork", "layout");
   return { ok: "Payment recorded" };
+}
+
+export async function refundAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requirePerm("leases.manage");
+  const leaseId = str(fd, "leaseId");
+  try {
+    await recordPartnerRefund(leaseId, { amount: amt(fd, "amount"), account: str(fd, "account"), date: optStr(fd, "date") || riyadhDate(), reference: optStr(fd, "reference"), note: optStr(fd, "note") }, u.id);
+  } catch (e) { return toState(e); }
+  revalidatePath(`/adminwork/leases/${leaseId}`); revalidatePath("/adminwork", "layout");
+  return { ok: "Refund recorded" };
+}
+
+export async function endLeaseAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const u = await requirePerm("leases.manage");
+  const leaseId = str(fd, "leaseId");
+  try {
+    await endLease(leaseId, { status: str(fd, "status"), returnDate: optStr(fd, "returnDate") || riyadhDate(), refundDeposit: str(fd, "refundDeposit") === "on", refundAccount: optStr(fd, "refundAccount") ?? null, refundAmount: amt(fd, "refundAmount") || null, note: optStr(fd, "note") ?? null }, u.id);
+  } catch (e) { return toState(e); }
+  revalidatePath(`/adminwork/leases/${leaseId}`); revalidatePath("/adminwork", "layout");
+  return { ok: "Lease closed" };
 }
 
 export async function billClientAction(_: ActionState, fd: FormData): Promise<ActionState> {

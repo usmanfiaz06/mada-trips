@@ -22,6 +22,7 @@ const GROUPS: { kind: string; label: string }[] = [
   { kind: "lease_istimara", label: "Istimara expiring" },
   { kind: "lease_insurance", label: "Insurance expiring" },
   { kind: "lease_driverdoc", label: "Driver licence / iqama expiring" },
+  { kind: "lease_ending", label: "Leases ending (renew / close)" },
   { kind: "stale_import", label: "Imports waiting" },
   { kind: "close_unverified", label: "Closes to verify" },
 ];
