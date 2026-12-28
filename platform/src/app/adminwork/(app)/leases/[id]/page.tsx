@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Pencil, FileText, Car, User, Building2, Receipt } from "lucide-react";
 import { requirePerm } from "@/lib/auth";
 import { getT } from "@/lib/i18n";
-import { getLease, vehicleLabel } from "@/lib/leases";
+import { getLease, leaseStaff, vehicleLabel } from "@/lib/leases";
 import { accountOptions } from "@/lib/accounts";
 import { fmtDate } from "@/lib/dates";
 import { sar } from "@/lib/money";
@@ -19,7 +19,8 @@ export default async function LeaseDetail({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const l = await getLease(id);
   if (!l) notFound();
-  const accOpts = await accountOptions();
+  const [accOpts, staff] = await Promise.all([accountOptions(), leaseStaff()]);
+  const staffOpts = staff.map((s) => ({ value: s.id, label: s.name }));
   const todayIso = new Date().toISOString().slice(0, 10);
   const acc = (k: string | null) => (k ? l.accNames[k] ?? k : "—");
 
@@ -77,14 +78,14 @@ export default async function LeaseDetail({ params }: { params: Promise<{ id: st
             [t("Paid through"), `${t("month")} ${l.supplierPaidThroughMonth} / ${l.termMonths}`],
             [t("Next payment"), l.nextDue ? (l.nextDue.date ? <span key="nd" className={cx(l.nextDue.date < todayIso ? "font-medium text-bad" : "")}>{fmtDate(l.nextDue.date, L)}</span> : `${t("month")} ${l.nextDue.month}`) : <span key="pd" className="text-ok">{t("fully paid")}</span>],
           ]} />
-          <div className="mt-3"><PaySupplierForm leaseId={l.id} accounts={accOpts} today={todayIso} suggestMonths={1} /></div>
-          {l.payments.length > 0 && (
+          <div className="mt-3"><PaySupplierForm leaseId={l.id} accounts={accOpts} staff={staffOpts} today={todayIso} suggestMonths={1} /></div>
+          {l.paymentGroups.length > 0 && (
             <div className="mt-3 border-t border-line pt-3">
               <p className="mb-1.5 text-[12px] text-ink-3">{t("Payments")}</p>
-              {l.payments.map((p) => (
-                <div key={p.id} className="flex items-center justify-between py-1 text-[12.5px]">
-                  <span className="text-ink-2">{fmtDate(p.paidDate ?? p.createdAt, L)} · {p.months} {t("mo")} · {acc(p.account)}</span>
-                  <span className="num text-ink" dir="ltr">{sar(p.amount)}</span>
+              {l.paymentGroups.map((g) => (
+                <div key={g.key} className="flex items-center justify-between gap-2 py-1 text-[12.5px]">
+                  <span className="text-ink-2">{fmtDate(g.date, L)} · {g.months} {t("mo")} · {g.accounts.map((a) => acc(a)).join(" + ") || "—"}{g.by ? ` · ${g.by}` : ""}</span>
+                  <span className="num text-ink" dir="ltr">{sar(g.total)}</span>
                 </div>
               ))}
             </div>
@@ -108,6 +109,41 @@ export default async function LeaseDetail({ params }: { params: Promise<{ id: st
           </div>
         </Card>
       </div>
+
+      {/* Client invoices & collection */}
+      <Card className="mt-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-[14px] font-medium text-ink"><Receipt className="size-4 text-ink-3" />{t("Client invoices & collection")}</h3>
+          <div className="flex flex-wrap gap-5 text-[12.5px]">
+            <span className="text-ink-3">{t("Billed")} <span className="num text-ink" dir="ltr">{sar(l.billedTotal)}</span></span>
+            <span className="text-ink-3">{t("Collected")} <span className="num text-ink" dir="ltr">{sar(l.collectedTotal)}</span></span>
+            <span className="text-ink-3">{t("Outstanding")} <span className={cx("num", l.outstandingTotal > 0 ? "text-ink" : "text-ink-3")} dir="ltr">{sar(l.outstandingTotal)}</span></span>
+          </div>
+        </div>
+        {l.invoices.length === 0 ? <p className="text-[12.5px] text-ink-3">{t("No invoices raised to the client yet. Use “Bill this month”.")}</p>
+          : <div className="divide-y divide-line">
+              {l.invoices.map((b) => {
+                const fully = b.paid >= b.sell_price;
+                return (
+                  <Link key={b.id} href={`/adminwork/sales/${b.id}`} className="flex flex-wrap items-center justify-between gap-2 py-2 hover:bg-surface-2">
+                    <span className="min-w-0">
+                      <span className="num text-[13px] font-medium text-ink">{b.ref}</span>
+                      <span className="ms-2 text-[12.5px] text-ink-3">{b.description?.replace(/^Lease \S+ · /, "") ?? ""}</span>
+                    </span>
+                    <span className="flex items-center gap-2 text-[12px]">
+                      {b.due_date && !fully && <span className={cx(b.overdue ? "font-medium text-bad" : "text-ink-3")}>{b.overdue ? t("overdue") : t("due")} {fmtDate(b.due_date, L)}</span>}
+                      <span className="num text-ink-2" dir="ltr">{sar(b.sell_price)}</span>
+                      {b.status === "void" ? <Badge tone="neutral">{t("Void")}</Badge>
+                        : fully ? <Badge tone="ok" dot>{t("Paid")}</Badge>
+                        : b.paid > 0 ? <Badge tone="warn" dot>{t("{v} owed", { v: sar(b.owed) })}</Badge>
+                        : <Badge tone="info" dot>{t("On credit")}</Badge>}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>}
+        <p className="mt-2 text-[11.5px] text-ink-4">{t("Open an invoice to record the client's payment — one or several sources, and which account received it.")}</p>
+      </Card>
 
       {/* Incidents */}
       <Card className="mt-4">

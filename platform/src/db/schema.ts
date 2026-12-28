@@ -178,6 +178,7 @@ export const bookings = pgTable("bookings", {
   // A monthly lease bill raised from a corporate workspace request: which request, and which month of the term.
   portalRequestId: uuid("portal_request_id"),
   portalMonth: integer("portal_month"),
+  leaseId: uuid("lease_id"),                   // set when this booking is a vehicle-lease invoice (FK added in migration)
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -898,10 +899,12 @@ export const leasePayments = pgTable("lease_payments", {
   reference: text("reference"),
   bankTxnId: uuid("bank_txn_id"),                     // the bank_transactions row this posted
   status: text("status").notNull().default("paid"),   // paid | scheduled | cancelled
+  paidBy: uuid("paid_by").references(() => users.id),  // who physically made the payment
+  groupId: uuid("group_id"),                           // ties split lines of one payment together
   recordedBy: uuid("recorded_by").references(() => users.id),
   note: text("note"),
   createdAt: createdAt(),
-}, (t) => [index("lease_payments_lease_idx").on(t.leaseId)]);
+}, (t) => [index("lease_payments_lease_idx").on(t.leaseId), index("lease_payments_group_idx").on(t.groupId)]);
 
 // Incidents on a leased car: tickets/fines, repairs, maintenance. Each can be included (no cost), paid to a
 // vendor from a bank, and/or charged on to the client (which raises a transport booking).
