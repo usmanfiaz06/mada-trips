@@ -1,0 +1,328 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Mada — AI-native travel</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@800;900&display=swap" rel="stylesheet">
+<style>@font-face{font-family:IT;src:url(fonts/InterTight_500Medium.woff2);font-weight:500}@font-face{font-family:IT;src:url(fonts/InterTight_600SemiBold.woff2);font-weight:600}@font-face{font-family:IT;src:url(fonts/InterTight_700Bold.woff2);font-weight:700}</style>
+<style>
+@page{size:1920px 1080px;margin:0}
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--g:#1e352d;--g2:#2d5a45;--lime:#d9b77a;--gold:#d9b77a;--gd:#9c7a3f;--sand:#f4efe6;--sd:#e9e2d8;--ink:#13201b;--mut:#7d877f}
+body{font-family:IT,'Inter Tight',sans-serif;background:#0b1511;color:var(--ink)}
+.s{width:1920px;height:1080px;position:relative;overflow:hidden;page-break-after:always;padding:90px 110px}
+.dark{background:var(--g);color:#fff}.limebg{background:var(--sd)}
+.grid{background-color:#f4efe6;background-image:linear-gradient(#e6dfd1 1px,transparent 1px),linear-gradient(90deg,#e6dfd1 1px,transparent 1px);background-size:48px 48px}
+.dots{position:absolute;inset:0;background-image:radial-gradient(rgba(217,183,122,.16) 2.2px,transparent 2.4px);background-size:22px 22px;-webkit-mask-image:radial-gradient(circle at 75% 50%,#000 0,transparent 60%)}
+.H{font-family:'Inter Tight',IT,sans-serif;font-weight:800;line-height:.9;letter-spacing:-.045em}.H em{font-family:'Instrument Serif',serif;font-style:italic;font-weight:400;letter-spacing:-.02em;color:var(--gold)}.s:not(.dark) .H em{color:var(--gd)}
+.bracket{font-weight:600;font-size:24px;letter-spacing:1px}
+.brand{position:absolute;top:70px;right:110px;display:flex;align-items:center;gap:14px;font-weight:800;font-size:26px;z-index:5}
+.logo{width:46px;height:46px;border-radius:14px;background:var(--gold);color:var(--g);display:grid;place-items:center;font-family:'IBM Plex Sans Arabic';font-weight:700;font-size:20px}
+.foot{position:absolute;bottom:50px;left:110px;right:110px;display:flex;justify-content:space-between;font-size:18px;letter-spacing:2px;text-transform:uppercase;opacity:.55}
+.sub{font-size:34px;line-height:1.35;max-width:700px}.sub b{font-weight:800}
+.n{font-family:'Instrument Serif',serif;font-weight:400;letter-spacing:-.01em}
+.script{font-family:'Instrument Serif',serif;font-style:italic;color:var(--gold)}
+.ar{font-family:'IBM Plex Sans Arabic';direction:rtl;text-align:right}
+/* ---------- phone ---------- */
+.ph{position:absolute;width:430px;height:900px;border-radius:68px;background:linear-gradient(145deg,#3a3f3c,#0c0d0c 40%,#262a28);padding:12px;box-shadow:0 60px 120px rgba(0,0,0,.45),inset 0 0 0 2px rgba(255,255,255,.08)}
+.sc{width:100%;height:100%;border-radius:57px;background:var(--sand);overflow:hidden;position:relative;color:var(--ink);font-size:15px}
+.isl{position:absolute;top:12px;left:50%;width:124px;height:36px;margin-left:-62px;background:#000;border-radius:20px;z-index:9}
+.sb{height:56px;display:flex;justify-content:space-between;align-items:center;padding:6px 34px 0 40px;font-weight:700;font-size:16px;position:relative;z-index:8}
+.sb i{display:inline-flex;gap:6px;align-items:center}
+.sb svg{height:13px}
+.tabs{position:absolute;left:0;right:0;bottom:0;height:92px;background:rgba(255,255,255,.92);backdrop-filter:blur(20px);border-top:1px solid #ece7dc;display:flex;justify-content:space-around;padding-top:12px;font-size:11px;font-weight:600;color:#9aa39c}
+.tabs div{display:flex;flex-direction:column;align-items:center;gap:5px}
+.tabs svg{width:24px;height:24px}
+.tabs .on{color:var(--g)}
+.orbb{width:52px!important;height:52px!important;margin-top:-22px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#f3e3c0,#d9b77a 40%,#1e352d);box-shadow:0 8px 20px rgba(45,90,69,.45);display:grid;place-items:center}
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:4px 20px 12px}
+.av{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#d9b77a,#a8844a);color:#fff;display:grid;place-items:center;font-weight:700}
+.orb{width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#f6e8c8,#d9b77a 38%,#1e352d 88%);box-shadow:0 0 0 4px rgba(217,183,122,.25),0 0 22px rgba(217,183,122,.55)}
+.ttl{font-weight:800;font-size:19px}
+.mut{color:var(--mut);font-size:13px}
+.body{padding:0 16px}
+.bub{padding:12px 15px;border-radius:20px;margin:8px 0;line-height:1.42;max-width:84%;font-size:15px}
+.me{background:var(--g);color:#fff;margin-left:auto;border-bottom-right-radius:6px}
+.ai{background:#fff;border-bottom-left-radius:6px;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.steps{background:#fff;border-radius:18px;padding:12px 14px;margin:8px 0;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.steps div{display:flex;align-items:center;gap:8px;padding:3px 0;color:#41504a}
+.ck{width:18px;height:18px;border-radius:50%;background:#e7f0e9;display:grid;place-items:center;font-size:11px;font-weight:900;color:var(--g)}
+.spin{width:18px;height:18px;border-radius:50%;border:2.5px solid #e4e9dc;border-top-color:var(--g2)}
+.tc{background:#fff;border-radius:24px;overflow:hidden;margin:10px 0;box-shadow:0 10px 30px rgba(30,53,45,.12)}
+.tc .img{height:128px;background-size:cover;background-position:center;position:relative}
+.tc .img:after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 40%,rgba(0,0,0,.55))}
+.tc .cap{position:absolute;left:16px;bottom:12px;color:#fff;z-index:2}
+.tc .cap b{font-size:22px;font-weight:800;display:block}
+.li{display:flex;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid #f0ece3}
+.ic{width:36px;height:36px;border-radius:12px;background:#eef3e3;display:grid;place-items:center;font-size:17px;flex:none}
+.li .t{flex:1;font-weight:700;font-size:14px}.li .t span{display:block;font-weight:500;color:var(--mut);font-size:12px;margin-top:2px}
+.li .p{font-weight:800;font-size:14px}
+.cta{margin:4px 16px 16px;background:var(--g);color:#fff;border-radius:16px;padding:14px;text-align:center;font-weight:800;font-size:15px;display:flex;justify-content:space-between}
+.cta em{font-style:normal;color:var(--lime)}
+.inbar{position:absolute;left:14px;right:14px;bottom:24px;background:#fff;border-radius:28px;padding:9px 9px 9px 18px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 30px rgba(0,0,0,.1);color:#a3aaa4;font-size:15px}
+.inbar span{flex:1}
+.mic{width:40px;height:40px;border-radius:50%;background:#f1f0ea;display:grid;place-items:center}
+.send{width:40px;height:40px;border-radius:50%;background:var(--g);display:grid;place-items:center}
+.chip2{display:inline-block;background:#fff;border:1px solid #e6e1d5;border-radius:20px;padding:7px 12px;font-size:13px;font-weight:600;margin:3px 3px 0 0;color:var(--g)}
+.tag{display:inline-block;background:#f1e6cf;color:#7a5c28;border-radius:10px;padding:4px 8px;font-size:11px;font-weight:800}
+/* floating cards */
+.fc{position:absolute;background:#fff;border-radius:28px;padding:24px 26px;box-shadow:0 30px 80px rgba(0,0,0,.22);color:var(--ink);font-size:20px}
+.k{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:1.2px;font-weight:700}
+.stamp{position:absolute;padding:18px;background:#fff;-webkit-mask:radial-gradient(circle 9px at 9px 9px,transparent 98%,#000) -9px -9px/36px 36px}
+.bar{height:46px;background:repeating-linear-gradient(90deg,#13201b 0 2px,transparent 2px 4px,#13201b 4px 7px,transparent 7px 9px,#13201b 9px 10px,transparent 10px 13px)}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="sig" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5" width="3" height="7" rx="1"/><rect x="10" y="2.5" width="3" height="9.5" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></symbol>
+<symbol id="bat" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2.5" y="2.5" width="17" height="8" rx="2"/><rect x="25" y="4.5" width="2" height="4" rx="1" opacity=".4"/></symbol>
+<symbol id="home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/></symbol>
+<symbol id="trip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 16l20-6-3-3-6 2-6-5-2 1 4 6-5 2-2-1-1 1z"/></symbol>
+<symbol id="wal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M16 13h2M3 10h18"/></symbol>
+<symbol id="me" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></symbol>
+<symbol id="micI" viewBox="0 0 24 24" fill="none" stroke="#1e352d" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
+<symbol id="up" viewBox="0 0 24 24" fill="none" stroke="#d9b77a" stroke-width="2.6" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+</defs></svg>
+<template id="sb"><div class="isl"></div><div class="sb"><span>9:41</span><i><svg viewBox="0 0 18 12" width="18"><use href="#sig"/></svg><svg viewBox="0 0 27 13" width="27" style="color:currentColor"><use href="#bat"/></svg></i></div></template>
+<template id="tb"><div class="tabs"><div class="T0"><svg><use href="#home"/></svg>Home</div><div class="T1"><svg><use href="#trip"/></svg>Trips</div><div><span class="orbb"></span></div><div class="T3"><svg><use href="#wal"/></svg>Wallet</div><div class="T4"><svg><use href="#me"/></svg>You</div></div></template>
+
+<!-- 1 COVER -->
+<section class="s dark"><img src="brand/symbol-gold.svg" style="position:absolute;right:-260px;bottom:-330px;width:1100px;opacity:.12"><div class="dots"></div>
+<img class="brand" src="brand/logo-h-sand.svg" style="height:58px">
+<span class="bracket" style="color:var(--lime)">[ Incubation · 2027 ]</span>
+<h1 class="H" style="font-size:200px;margin-top:70px;color:#fff">Travel,<br><em>rebuilt</em><br>on AI.</h1>
+<p class="sub" style="margin-top:50px;color:#dfe9e2">The first <b style="color:var(--lime)">AI-native</b> travel experience.<br>Every trip — dreamt, booked and lived — in one conversation.</p>
+<div class="ph" style="right:330px;top:90px;transform:rotate(5deg)"><div class="sc" data-sb>
+ <div class="hdr"><div style="display:flex;gap:10px;align-items:center"><div class="orb"></div><div><div class="ttl">Ask Mada</div><div class="mut">Your travel buddy · online</div></div></div><div class="av">B</div></div>
+ <div class="body">
+  <div class="bub me ar">أبي إسطنبول ٤ ليالي مع العيال، أول الشهر الجاي، ميزانيتي ٨ آلاف</div>
+  <div class="steps"><div><span class="ck">✓</span>Searched 214 flights · 6 airlines</div><div><span class="ck">✓</span>Compared 38 family hotels</div><div><span class="ck">✓</span>Checked visa · none needed</div></div>
+  <div class="bub ai ar">لقيت لك أحلى خيار ضمن ميزانيتك 👌</div>
+  <div class="tc"><div class="img" style="background-image:url(img/ist.jpg)"><div class="cap"><span class="tag">Fits budget</span><b>Istanbul · 4 nights</b></div></div>
+   <div class="li"><div class="ic">✈️</div><div class="t">RUH → IST · Direct<span>Thu 5 Feb · 07:40 → 11:55</span></div></div>
+   <div class="li"><div class="ic">🏨</div><div class="t">Pera Family Suites ★★★★<span>Taksim · free cancel</span></div></div>
+   <div class="cta"><span>Book trip · 4 people</span><em>SAR 7,640</em></div></div>
+ </div>
+ <div class="inbar" style="bottom:20px"><span>Ask anything…</span><div class="mic"><svg width="20" height="20"><use href="#micI"/></svg></div><div class="send"><svg width="20" height="20"><use href="#up"/></svg></div></div>
+</div></div>
+<div class="fc" style="right:90px;top:170px;width:300px;transform:rotate(-4deg);padding:20px 22px"><div class="k">Agent · live</div><div style="font-weight:800;font-size:22px;margin-top:8px;line-height:1.5">✓ Flights held<br>✓ Hotel held<br><span style="color:var(--mut)">◌ eSIM ready on landing</span></div></div>
+<div class="fc" style="right:150px;bottom:120px;width:330px;transform:rotate(3deg);background:var(--lime);padding:20px 24px"><div class="k" style="color:var(--g2)">Time to book</div><div class="n" style="font-size:64px;color:var(--g)">38 sec</div></div>
+</section>
+
+<!-- 2 PROBLEM -->
+<section class="s grid">
+<img class="brand" src="brand/logo-h-green.svg" style="height:58px">
+<span class="bracket">[ Travel today ]</span>
+<h2 class="H" style="font-size:230px;margin-top:40px;color:var(--g)">7 apps.<br><em>One</em> trip.</h2>
+<p class="sub" style="margin-top:40px">Travel apps put forms online. The work — and the stress — <b>stayed with the traveller.</b></p>
+<div style="position:absolute;right:110px;top:190px;width:780px;display:grid;grid-template-columns:1fr 1fr;gap:24px">
+ <div class="fc" style="position:relative;transform:rotate(-3deg)"><div class="ic" style="width:52px;height:52px;font-size:24px">✈️</div><b style="display:block;margin-top:14px;font-size:24px">Flights</b><div class="mut" style="font-size:17px">12 tabs, prices change</div></div>
+ <div class="fc" style="position:relative;transform:rotate(2deg)"><div class="ic" style="width:52px;height:52px;font-size:24px">🏨</div><b style="display:block;margin-top:14px;font-size:24px">Hotels</b><div class="mut" style="font-size:17px">Different app, retype dates</div></div>
+ <div class="fc" style="position:relative;transform:rotate(2deg)"><div class="ic" style="width:52px;height:52px;font-size:24px">📶</div><b style="display:block;margin-top:14px;font-size:24px">eSIM & visa</b><div class="mut" style="font-size:17px">Yet another checkout</div></div>
+ <div class="fc" style="position:relative;transform:rotate(-2deg)"><div class="ic" style="width:52px;height:52px;font-size:24px">💬</div><b style="display:block;margin-top:14px;font-size:24px">Support</b><div class="mut" style="font-size:17px">"We'll reply in 48h"</div></div>
+ <div class="fc" style="position:relative;transform:rotate(-1deg);grid-column:span 2;background:var(--g);color:#fff;display:flex;justify-content:space-between;align-items:center"><div><div class="k" style="color:var(--lime)">Refund</div><b style="font-size:26px">Back to your card in…</b></div><div class="n" style="font-size:80px;color:var(--lime)">6 weeks</div></div>
+</div>
+<div class="foot"><span>Mada</span><span>02</span></div>
+</section>
+
+<!-- 3 AI-NATIVE -->
+<section class="s limebg">
+<img class="brand" src="brand/logo-h-green.svg" style="height:58px">
+<span class="bracket">[ AI-native, not AI-added ]</span>
+<h2 class="H" style="font-size:150px;margin-top:40px;color:var(--g)">Tap it.<br>Say it.<br><em>Done.</em></h2>
+<p class="sub" style="margin-top:40px;max-width:620px">The search people know, with an AI that <b>thinks ahead</b>. In Riyadh Arabic and English.</p>
+<div class="ph" style="right:560px;top:90px;transform:rotate(-4deg)"><div class="sc" data-sb data-tb="0">
+ <div style="position:absolute;top:0;left:0;right:0;height:330px;background:url(img/riyadh.jpg) center/cover"><div style="position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.35),rgba(246,242,234,0) 55%,var(--sand))"></div></div>
+ <div style="position:relative;padding:14px 20px;color:#fff"><div style="font-size:15px;opacity:.9">Good evening, Bader</div><div style="font-weight:800;font-size:30px;line-height:1.1;margin-top:4px">Where to next?</div></div>
+ <div class="tc" style="margin:70px 14px 0;padding:16px">
+  <div style="display:flex;align-items:center;justify-content:space-between;background:var(--sand);border-radius:16px;padding:12px 16px"><div><div class="k">From</div><div style="font-weight:800;font-size:30px;color:var(--g)">RUH</div><div class="mut">Riyadh</div></div><div style="width:40px;height:40px;border-radius:50%;background:var(--g);color:var(--lime);display:grid;place-items:center;font-weight:800">⇄</div><div style="text-align:right"><div class="k">To</div><div style="font-weight:800;font-size:30px;color:var(--g)">IST</div><div class="mut">Istanbul</div></div></div>
+  <div style="display:flex;gap:8px;margin-top:8px"><div style="flex:1;background:var(--sand);border-radius:14px;padding:10px 14px"><div class="k">Out</div><b>Thu 5 Feb</b></div><div style="flex:1;background:var(--sand);border-radius:14px;padding:10px 14px"><div class="k">Back</div><b>Mon 9 Feb</b></div><div style="flex:.7;background:var(--sand);border-radius:14px;padding:10px 14px"><div class="k">Who</div><b>4</b></div></div>
+  <div style="display:flex;gap:8px;margin-top:10px"><div style="flex:1;background:var(--g);color:#fff;border-radius:14px;padding:14px;text-align:center;font-weight:800">Search</div><div style="width:50px;border-radius:14px;background:var(--lime);display:grid;place-items:center"><svg width="22" height="22"><use href="#micI"/></svg></div></div>
+ </div>
+ <div class="body" style="margin-top:12px"><div class="k" style="margin:0 4px 6px">Mada thinks you'll love</div>
+  <div style="display:flex;gap:10px"><div class="tc" style="flex:1;margin:0"><div class="img" style="height:100px;background-image:url(img/dxb.jpg)"><div class="cap"><b style="font-size:16px">Dubai</b><span style="font-size:12px">from SAR 890</span></div></div></div><div class="tc" style="flex:1;margin:0"><div class="img" style="height:100px;background-image:url(img/kaaba.jpg)"><div class="cap"><b style="font-size:16px">Madinah</b><span style="font-size:12px">Umrah · weekend</span></div></div></div></div></div>
+</div></div>
+<div class="ph" style="right:100px;top:130px;transform:rotate(5deg)"><div class="sc" data-sb>
+ <div class="hdr"><div style="display:flex;gap:10px;align-items:center"><div class="orb"></div><div><div class="ttl">Ask Mada</div><div class="mut">Istanbul · 5–9 Feb</div></div></div><div class="av">B</div></div>
+ <div class="body">
+  <div class="bub me">Find me something cheaper, same dates</div>
+  <div class="steps"><div><span class="ck">✓</span>Re-searched 6 airlines</div><div><span class="spin"></span>Checking hotel deals…</div></div>
+  <div class="bub ai">Same dates, <b>SAR 780 less</b>:<br>• 1 stop, 1h 50m in Doha<br>• Same hotel, free cancel</div>
+  <div class="tc" style="padding:16px"><div style="display:flex;justify-content:space-between;align-items:center"><span class="k">You save</span><span class="tag">Same dates</span></div><div class="n" style="font-size:46px;color:var(--g);margin:4px 0">– SAR 780</div><div style="display:flex;gap:8px"><div style="flex:1;background:var(--g);color:#fff;border-radius:14px;padding:12px;text-align:center;font-weight:800">Switch</div><div style="flex:1;background:var(--sand);border-radius:14px;padding:12px;text-align:center;font-weight:700">Keep direct</div></div></div>
+  <div class="bub me ar">نحتاج تأشيرة؟</div>
+  <div class="bub ai ar">لا، السعوديين ما يحتاجون تأشيرة لتركيا ✓</div>
+  <div><span class="chip2">Add eSIM</span><span class="chip2">Airport pickup</span><span class="chip2">Kids' seats</span></div>
+ </div>
+ <div class="inbar"><span>Ask anything…</span><div class="mic"><svg width="20" height="20"><use href="#micI"/></svg></div><div class="send"><svg width="20" height="20"><use href="#up"/></svg></div></div>
+</div></div>
+<div class="foot"><span>Mada</span><span>03</span></div>
+</section>
+
+<!-- 4 AI IN EVERY MOMENT -->
+<section class="s dark"><div class="dots" style="-webkit-mask-image:radial-gradient(circle at 50% 80%,#000 0,transparent 60%)"></div>
+<img class="brand" src="brand/logo-h-sand.svg" style="height:58px">
+<span class="bracket" style="color:var(--lime)">[ One intelligence, the whole journey ]</span>
+<h2 class="H" style="font-size:180px;margin-top:40px;color:#fff">AI in every<br><em>moment.</em></h2>
+<div style="position:absolute;left:110px;right:110px;bottom:130px;display:flex;gap:20px;align-items:flex-end">
+ <div class="fc" style="position:relative;flex:1;padding:0;overflow:hidden"><div style="height:150px;background:url(img/dxb.jpg) center/cover"></div><div style="padding:20px 22px"><div class="n" style="font-size:44px;color:var(--g2)">01</div><b style="font-size:28px">Dream</b><div class="mut" style="font-size:16px;margin-top:4px">Ideas that fit you</div></div></div>
+ <div class="fc" style="position:relative;flex:1"><div class="n" style="font-size:44px;color:var(--g2)">02</div><b style="font-size:28px">Plan</b><div class="mut" style="font-size:16px;margin:4px 0 14px">Flights, hotels, days</div><div class="steps" style="background:var(--sand);margin:0"><div><span class="ck">✓</span>214 flights</div><div><span class="ck">✓</span>38 hotels</div></div></div>
+ <div class="fc" style="position:relative;flex:1"><div class="n" style="font-size:44px;color:var(--g2)">03</div><b style="font-size:28px">Book</b><div class="mut" style="font-size:16px;margin:4px 0 14px">Pay in chat</div><div style="background:var(--g);color:#fff;border-radius:14px;padding:12px;font-weight:800;display:flex;justify-content:space-between;font-size:16px">Pay · Apple Pay<span style="color:var(--lime)">✓</span></div></div>
+ <div class="fc" style="position:relative;flex:1"><div class="n" style="font-size:44px;color:var(--g2)">04</div><b style="font-size:28px">Go</b><div class="mut" style="font-size:16px;margin:4px 0 14px">Gates, delays, docs</div><div style="background:#fff3df;border-radius:14px;padding:12px;font-size:15px;font-weight:700">⏱ Gate moved to B14</div></div>
+ <div class="fc" style="position:relative;flex:1;background:var(--lime)"><div class="n" style="font-size:44px;color:var(--g)">05</div><b style="font-size:28px">Fix</b><div style="font-size:16px;margin:4px 0 14px;color:var(--g2)">Changes, refunds</div><div style="background:var(--g);color:var(--lime);border-radius:14px;padding:12px;font-weight:800;font-size:16px">+ SAR 1,240 to Wallet</div></div>
+</div>
+<p class="sub" style="position:absolute;right:110px;top:250px;max-width:560px;font-size:28px;color:#cfe0d6">Real tools, real bookings, real money moves. <b style="color:#fff">The AI acts</b> — a human desk is only for the rare edge case.</p>
+<div class="foot" style="color:#fff"><span>Mada</span><span>04</span></div>
+</section>
+
+<!-- 5 LIVE THE TRIP -->
+<section class="s grid">
+<img class="brand" src="brand/logo-h-green.svg" style="height:58px">
+<span class="bracket">[ The trip runs itself ]</span>
+<h2 class="H" style="font-size:190px;margin-top:40px;color:var(--g)">Book it.<br><em>Live it.</em></h2>
+<p class="sub" style="margin-top:40px;max-width:600px">Flights, hotel and eSIM in one checkout. Then <b>Today</b> tells you what's next — before you ask.</p>
+<div class="ph" style="right:560px;top:90px;transform:rotate(-3deg)"><div class="sc" data-sb data-tb="1">
+ <div style="position:absolute;top:0;left:0;right:0;height:300px;background:url(img/ist.jpg) center/cover"><div style="position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.3),rgba(0,0,0,.1) 50%,var(--sand))"></div></div>
+ <div style="position:relative;padding:10px 20px;color:#fff"><div class="k" style="color:#fff;opacity:.85">Your trip</div><div style="font-weight:800;font-size:32px">Istanbul</div><div style="opacity:.9">5–9 Feb · 4 travellers</div></div>
+ <div class="body" style="margin-top:90px">
+  <div class="tc" style="padding:0">
+   <div style="padding:16px 18px;display:flex;justify-content:space-between;align-items:center"><div><div style="font-weight:800;font-size:28px">RUH</div><div class="mut">07:40</div></div><div style="flex:1;margin:0 12px;border-top:2px dashed #d7d2c6;position:relative"><span style="position:absolute;left:50%;top:-14px;margin-left:-12px;font-size:20px">✈️</span></div><div style="text-align:right"><div style="font-weight:800;font-size:28px">IST</div><div class="mut">11:55</div></div></div>
+   <div style="display:flex;border-top:1px dashed #e2ddd1;padding:12px 18px;gap:18px;font-size:13px"><div><div class="k">Gate</div><b>B14</b></div><div><div class="k">Seat</div><b>14A</b></div><div><div class="k">Board</div><b>07:05</b></div><div style="margin-left:auto"><div class="k">PNR</div><b>7XK2LQ</b></div></div>
+   <div style="padding:0 18px 14px"><div class="bar"></div></div></div>
+  <div class="tc"><div class="li" style="border:0"><div class="ic" style="background:url(img/hotel.jpg) center/cover;width:56px;height:56px;border-radius:14px"></div><div class="t">Pera Family Suites<span>Check-in Thu · 2 rooms · voucher ✓</span></div><span class="tag">4★</span></div></div>
+  <div class="tc"><div class="li" style="border:0"><div class="ic">📶</div><div class="t">eSIM Türkiye · 10 GB<span>Turns on when you land</span></div><span class="tag">Ready</span></div></div>
+ </div>
+</div></div>
+<div class="fc" style="right:110px;top:180px;width:420px;transform:rotate(4deg);background:var(--g);color:#fff;padding:0;overflow:hidden"><div style="padding:22px 24px"><div class="k" style="color:var(--lime)">Today · 05:55</div><div style="font-weight:800;font-size:32px;line-height:1.15;margin-top:6px">Leave for the airport in 45 min</div><div style="color:#cfe0d6;margin-top:8px;font-size:17px">Light traffic · 28 min to Terminal 3</div></div><div style="display:flex;border-top:1px solid rgba(255,255,255,.12)"><div style="flex:1;padding:16px;text-align:center;font-weight:700;font-size:17px">🚗 Book a ride</div><div style="flex:1;padding:16px;text-align:center;font-weight:700;font-size:17px;border-left:1px solid rgba(255,255,255,.12)">🎫 Boarding pass</div></div></div>
+<div class="fc" style="right:150px;top:560px;width:380px;transform:rotate(-3deg)"><div class="k">Alert</div><div style="font-weight:800;font-size:24px;margin-top:6px">⏱ Gate changed to B14</div><div class="mut" style="font-size:16px;margin-top:6px">Mada already updated your pass</div></div>
+<div class="fc" style="right:90px;top:790px;width:360px;transform:rotate(2deg);background:var(--lime)"><div class="k" style="color:var(--g2)">Documents</div><div style="font-weight:800;font-size:22px;margin-top:6px">🛂 Passports ✓ · 🎫 Passes ✓</div></div>
+<div class="foot"><span>Mada</span><span>05</span></div>
+</section>
+
+<!-- 6 FIX -->
+<section class="s limebg">
+<img class="brand" src="brand/logo-h-green.svg" style="height:58px">
+<span class="bracket">[ When plans change ]</span>
+<h2 class="H" style="font-size:150px;margin-top:40px;color:var(--g)">Refunds in<br><em>seconds.</em></h2>
+<p class="sub" style="margin-top:60px;max-width:600px">Cancel in chat. The money lands in the <b>Mada Wallet</b> right away — not in 6 weeks.</p>
+<div class="ph" style="right:540px;top:90px;transform:rotate(-4deg)"><div class="sc" data-sb>
+ <div class="hdr"><div style="display:flex;gap:10px;align-items:center"><div class="orb"></div><div><div class="ttl">Ask Mada</div><div class="mut">Dubai · 2–5 Dec</div></div></div><div class="av">B</div></div>
+ <div class="body">
+  <div class="bub me ar">طلع عندي ظرف، ألغِ فندق دبي الله يعافيك</div>
+  <div class="bub ai ar">ولا يهمك. الإلغاء مجاني لين بكرة ٦ م:</div>
+  <div class="tc" style="padding:0"><div class="li" style="border:0"><div class="ic" style="background:url(img/dxb.jpg) center/cover;width:56px;height:56px;border-radius:14px"></div><div class="t">Marina View Hotel<span>2–5 Dec · 3 nights · free cancel</span></div></div>
+   <div style="display:flex;justify-content:space-between;padding:12px 16px;border-top:1px solid #f0ece3;font-size:14px"><span class="mut" style="font-size:14px">Refund to Mada Wallet</span><b>SAR 1,240</b></div>
+   <div class="cta" style="margin-top:0"><span>Cancel & refund</span><em>Instant</em></div></div>
+  <div class="steps"><div><span class="ck">✓</span>Booking cancelled</div><div><span class="ck">✓</span>SAR 1,240 added to Wallet</div></div>
+  <div class="bub ai ar">تم ✓ رجعت المبلغ لمحفظتك، تقدر تستخدمه بأي رحلة.</div>
+ </div>
+ <div class="inbar"><span>Ask anything…</span><div class="mic"><svg width="20" height="20"><use href="#micI"/></svg></div><div class="send"><svg width="20" height="20"><use href="#up"/></svg></div></div>
+</div></div>
+<div class="ph" style="right:90px;top:150px;transform:rotate(5deg)"><div class="sc" data-sb data-tb="3">
+ <div class="hdr"><div class="ttl" style="font-size:26px">Wallet</div><div class="av">B</div></div>
+ <div class="body">
+  <div style="background:linear-gradient(145deg,#2d5a45,#1e352d 60%);border-radius:26px;padding:22px;color:#fff;position:relative;overflow:hidden;box-shadow:0 14px 30px rgba(30,53,45,.35)">
+   <div style="position:absolute;right:-20px;top:-30px;font-family:'IBM Plex Sans Arabic';font-weight:700;font-size:120px;opacity:.07">مادا</div>
+   <div class="k" style="color:var(--gold)">Mada Wallet</div><div style="font-weight:800;font-size:42px;margin:8px 0 2px">SAR 1,240</div><div style="color:#cfe0d6;font-size:13px">Use on any booking · never expires</div>
+   <div style="display:flex;gap:8px;margin-top:16px"><div style="flex:1;background:var(--gold);color:var(--g);border-radius:12px;padding:11px;text-align:center;font-weight:800">Use on a trip</div><div style="flex:1;background:rgba(255,255,255,.12);border-radius:12px;padding:11px;text-align:center;font-weight:700">To my card</div></div></div>
+  <div class="k" style="margin:18px 4px 6px">Activity</div>
+  <div class="tc" style="padding:0">
+   <div class="li" style="border:0"><div class="ic">🏨</div><div class="t">Dubai, 2–5 Dec<span>Refund · just now</span></div><span class="p" style="color:#2d8a4e">+1,240</span></div>
+   <div class="li"><div class="ic">✈️</div><div class="t">Jeddah, 14 Nov<span>Used on booking</span></div><span class="p">–320</span></div>
+   <div class="li"><div class="ic">🎁</div><div class="t">Welcome credit<span>12 Oct</span></div><span class="p" style="color:#2d8a4e">+100</span></div></div>
+ </div>
+</div></div>
+<div class="foot"><span>Mada</span><span>06</span></div>
+</section>
+
+<!-- 7 SAUDI -->
+<section class="s dark" style="background:linear-gradient(135deg,#1e352d 0%,#2d6a48 100%)">
+<img class="brand" src="brand/logo-h-sand.svg" style="height:58px">
+<span class="bracket" style="color:var(--lime)">[ Made in Riyadh ]</span>
+<h2 class="H" style="font-size:200px;margin-top:40px;color:#fff">Built<br>for <em>Saudi.</em></h2>
+<div style="margin-top:50px;display:flex;flex-wrap:wrap;gap:16px;max-width:820px">
+ <span class="chip2" style="font-size:22px;padding:12px 22px;background:var(--lime);border:0">Riyadh Arabic</span><span class="chip2" style="font-size:22px;padding:12px 22px;border:0">Fri–Sat weekends</span><span class="chip2" style="font-size:22px;padding:12px 22px;border:0">Umrah ready</span><span class="chip2" style="font-size:22px;padding:12px 22px;border:0">SAR · mada · Apple Pay</span><span class="chip2" style="font-size:22px;padding:12px 22px;border:0">Family-first</span>
+</div>
+<div style="position:absolute;right:170px;top:190px;width:620px;transform:rotate(-4deg);background:#f4efe6;padding:22px;border-radius:6px;box-shadow:0 40px 90px rgba(0,0,0,.4);outline:3px dashed rgba(30,53,45,.25);outline-offset:-10px"><div style="border:2px solid var(--g);padding:16px;text-align:center;color:var(--g)">
+ <div style="height:390px;background:url(img/kaaba.jpg) center/cover"></div>
+ <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px"><span class="bracket" style="font-size:20px">[ KSA · 2027 ]</span><span class="ar" style="font-size:64px;font-weight:700;line-height:1">مادا</span></div>
+ <div class="script" style="font-size:54px;color:var(--g2);text-align:left">your travel buddy</div>
+</div></div>
+<div class="foot" style="color:#fff"><span>Mada</span><span>07</span></div>
+</section>
+
+<!-- 8 TRACTION -->
+<section class="s grid">
+<img class="brand" src="brand/logo-h-green.svg" style="height:58px">
+<span class="bracket">[ Where we are ]</span>
+<h2 class="H" style="font-size:170px;margin-top:40px;color:var(--g)">MVP live.<br><em>Clients in.</em></h2>
+<p class="sub" style="margin-top:40px;max-width:640px">Real travellers already book through Mada. <b>The full app goes live in February.</b></p>
+<div style="position:absolute;right:110px;top:170px;width:800px;display:grid;grid-template-columns:1fr 1fr;gap:24px">
+ <div class="fc" style="position:relative;background:var(--g);color:#fff"><div class="k" style="color:var(--lime)">Status</div><div class="n" style="font-size:84px">MVP</div><div style="color:#cfe0d6;font-size:18px">Live with paying clients</div></div>
+ <div class="fc" style="position:relative;background:var(--lime)"><div class="k" style="color:var(--g2)">AI</div><div class="n" style="font-size:84px;color:var(--g)">EN + AR</div><div style="font-size:18px;color:var(--g2)">Plans · books · refunds</div></div>
+ <div class="fc" style="position:relative"><div class="k">Live inventory</div><div class="n" style="font-size:84px;color:var(--g)">3</div><div class="mut" style="font-size:18px">Flights · hotels · eSIM</div></div>
+ <div class="fc" style="position:relative"><div class="k">Human desk</div><div class="n" style="font-size:84px;color:var(--g)">24/7</div><div class="mut" style="font-size:18px">Only for the rare edge case</div></div>
+</div>
+<div class="foot"><span>Mada</span><span>08</span></div>
+</section>
+
+<!-- 9 PATH -->
+<section class="s dark" style="background:radial-gradient(circle at 18% 120%,#2d5a45,#1e352d 60%)">
+<img class="brand" src="brand/logo-h-sand.svg" style="height:58px">
+<img src="brand/symbol-gold.svg" style="position:absolute;left:50%;top:420px;width:1500px;margin-left:-750px;opacity:.06">
+<span class="bracket" style="color:var(--gold)">[ The next 6 months ]</span>
+<h2 class="H" style="font-size:150px;margin-top:36px;color:#fff">From MVP to <em>everywhere.</em></h2>
+<div style="position:absolute;left:110px;right:110px;top:560px;height:4px;background:rgba(233,226,216,.18);border-radius:4px"><div style="width:22%;height:100%;background:var(--gold);border-radius:4px"></div></div>
+<div style="position:absolute;left:110px;right:110px;top:520px;display:grid;grid-template-columns:repeat(6,1fr)">
+ <div style="position:relative;padding-right:28px">
+  <div style="width:22px;height:22px;border-radius:50%;margin-top:31px;background:var(--gold)"></div>
+  <div class="n" style="font-size:84px;line-height:1;margin-top:34px;color:#fff">Jan</div>
+  <span style="display:inline-block;border:1px solid rgba(233,226,216,.4);color:#e9e2d8;font-weight:700;font-size:14px;letter-spacing:2px;padding:5px 10px;border-radius:8px;margin-top:6px">WE ARE HERE</span>
+  <div style="font-weight:700;font-size:28px;line-height:1.18;margin-top:16px;color:#fff">Certify & scale</div>
+  <div style="font-size:18px;line-height:1.4;margin-top:10px;color:#b9c6bd">Supplier certification · payments · load tests</div></div><div style="position:relative;padding-right:28px">
+  <div style="width:60px;height:60px;border-radius:50%;margin-top:12px;background:var(--gold);display:grid;place-items:center;box-shadow:0 0 0 12px rgba(217,183,122,.18)"><img src="brand/symbol-green.svg" style="width:36px"></div>
+  <div class="n" style="font-size:110px;line-height:1;margin-top:34px;color:var(--gold)">Feb</div>
+  <span style="display:inline-block;background:var(--gold);color:var(--g);font-weight:800;font-size:16px;letter-spacing:2px;padding:6px 12px;border-radius:8px;margin-top:6px">LAUNCH</span>
+  <div style="font-weight:700;font-size:28px;line-height:1.18;margin-top:16px;color:#fff">Full app live</div>
+  <div style="font-size:18px;line-height:1.4;margin-top:10px;color:#b9c6bd">iOS & Android · EN + AR · public launch</div></div><div style="position:relative;padding-right:28px">
+  <div style="width:22px;height:22px;border-radius:50%;margin-top:31px;background:#1e352d;border:3px solid rgba(233,226,216,.5)"></div>
+  <div class="n" style="font-size:84px;line-height:1;margin-top:34px;color:#fff">Mar</div>
+  
+  <div style="font-weight:700;font-size:28px;line-height:1.18;margin-top:16px;color:#fff">Ramadan & Umrah</div>
+  <div style="font-size:18px;line-height:1.4;margin-top:10px;color:#b9c6bd">AI-planned Umrah journeys, end to end</div></div><div style="position:relative;padding-right:28px">
+  <div style="width:22px;height:22px;border-radius:50%;margin-top:31px;background:#1e352d;border:3px solid rgba(233,226,216,.5)"></div>
+  <div class="n" style="font-size:84px;line-height:1;margin-top:34px;color:#fff">Apr</div>
+  
+  <div style="font-weight:700;font-size:28px;line-height:1.18;margin-top:16px;color:#fff">Voice & proactive AI</div>
+  <div style="font-size:18px;line-height:1.4;margin-top:10px;color:#b9c6bd">Talk to Mada · it acts before you ask</div></div><div style="position:relative;padding-right:28px">
+  <div style="width:22px;height:22px;border-radius:50%;margin-top:31px;background:#1e352d;border:3px solid rgba(233,226,216,.5)"></div>
+  <div class="n" style="font-size:84px;line-height:1;margin-top:34px;color:#fff">May</div>
+  
+  <div style="font-weight:700;font-size:28px;line-height:1.18;margin-top:16px;color:#fff">Families & business</div>
+  <div style="font-size:18px;line-height:1.4;margin-top:10px;color:#b9c6bd">Groups, shared trips, corporate travel</div></div><div style="position:relative;padding-right:28px">
+  <div style="width:22px;height:22px;border-radius:50%;margin-top:31px;background:#1e352d;border:3px solid rgba(233,226,216,.5)"></div>
+  <div class="n" style="font-size:84px;line-height:1;margin-top:34px;color:#fff">Jun</div>
+  
+  <div style="font-weight:700;font-size:28px;line-height:1.18;margin-top:16px;color:#fff">Summer & GCC</div>
+  <div style="font-size:18px;line-height:1.4;margin-top:10px;color:#b9c6bd">Peak season · first GCC markets</div></div>
+</div>
+<div class="foot" style="color:#fff"><span>Mada</span><span>09</span></div>
+</section>
+
+<!-- 10 FOUNDER -->
+<section class="s dark"><div class="dots" style="-webkit-mask-image:radial-gradient(circle at 25% 50%,#000 0,transparent 55%)"></div>
+<img class="brand" src="brand/logo-h-sand.svg" style="height:58px">
+<div style="position:absolute;left:110px;top:160px;width:560px;height:700px;border-radius:36px;overflow:hidden;background:linear-gradient(160deg,#2d5a45,#10201a);border:4px solid var(--lime);transform:rotate(-3deg)">
+ <div style="position:absolute;inset:0;display:grid;place-items:center;color:var(--lime);font-family:Anton;font-size:220px;opacity:.22">B</div>
+ <img src="bader.jpg" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()">
+ <div style="position:absolute;left:0;right:0;bottom:0;padding:26px;background:linear-gradient(transparent,rgba(0,0,0,.75))"><div class="n" style="font-size:56px;color:#fff">Bader</div><div class="k" style="color:var(--lime)">Founder</div></div>
+</div>
+<div style="position:absolute;left:780px;top:150px;right:110px">
+ <span class="bracket" style="color:var(--lime)">[ The founder ]</span>
+ <div style="display:flex;align-items:flex-end;gap:24px;margin-top:20px"><div class="n" style="font-size:300px;line-height:.85;color:var(--lime);transform:skewX(-6deg)">15</div><div class="script" style="font-size:80px;margin-bottom:30px">years in travel</div></div>
+ <p class="sub" style="color:#dfe9e2;margin-top:30px;max-width:900px">Bader knows Saudi travellers, suppliers and operations inside out. Now he's rebuilding travel <b style="color:var(--lime)">AI-first</b>.</p>
+ <div class="fc" style="position:relative;margin-top:60px;background:var(--lime);display:flex;justify-content:space-between;align-items:center;padding:34px 40px">
+  <div><div class="k" style="color:var(--g2)">Live</div><div class="n" style="font-size:72px;color:var(--g)">Feb 2027</div></div>
+  <div style="text-align:right;font-size:30px;font-weight:800;color:var(--g)">Back us to build<br>AI-native travel.</div>
+ </div>
+</div>
+<div class="foot" style="color:#fff"><span>mada · مادا</span><span>10</span></div>
+</section>
+<script>
+const sb=document.getElementById('sb').innerHTML,tb=document.getElementById('tb').innerHTML;
+document.querySelectorAll('[data-sb]').forEach(e=>{e.insertAdjacentHTML('afterbegin',sb);if(e.dataset.tb){e.insertAdjacentHTML('beforeend',tb);e.querySelector('.T'+e.dataset.tb).classList.add('on')}});
+</script>
+</body></html>
