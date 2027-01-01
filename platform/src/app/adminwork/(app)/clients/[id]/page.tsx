@@ -6,13 +6,14 @@ import { db, schema } from "@/db";
 import { requireUser, can } from "@/lib/auth";
 import { getT } from "@/lib/i18n";
 import { clientExposure } from "@/lib/finance";
-import { querySales } from "@/lib/sales-query";
+import { querySales, clientStanding } from "@/lib/sales-query";
 import { listStatements, billableBookings } from "@/lib/statements";
-import { FileText } from "lucide-react";
+import { FileText, TrendingUp } from "lucide-react";
 import { BOOKING_STATUS, CLIENT_TYPE } from "@/lib/labels";
-import { fmtDate } from "@/lib/dates";
+import { fmtDate, riyadhDate } from "@/lib/dates";
+import { isIsoDate } from "@/lib/security";
 import { amountInput, sar } from "@/lib/money";
-import { Badge, Card, CardHead, InkCard, KV, LinkButton, Table, Td, Th, cx } from "@/components/ui";
+import { Badge, Card, CardHead, InkCard, KV, LinkButton, Money, Table, Td, Th, cx } from "@/components/ui";
 import { ActionForm, SubmitButton } from "@/components/client";
 import { ArcGauge } from "@/components/charts";
 import { ClientFields } from "@/components/client-fields";
@@ -20,7 +21,7 @@ import { Timeline } from "@/components/record";
 import { requestCreditLimit, updateClient } from "../actions";
 import { LinkedTasks } from "@/components/tasks";
 
-export default async function ClientPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const u = await requireUser();
@@ -29,14 +30,42 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const isDirector = u.isDirector; // directors set credit on their own authority
   const [c] = await db.select().from(schema.clients).where(eq(schema.clients.id, id));
   if (!c) notFound();
-  const [exposure, sales, pendingLimit, statements, billable] = await Promise.all([
+
+  // Profit window — an optional date range the user picks; defaults to all time.
+  const sp = await searchParams;
+  const from = sp.from && isIsoDate(sp.from) ? sp.from : undefined;
+  const to = sp.to && isIsoDate(sp.to) ? sp.to : undefined;
+
+  const [exposure, sales, pendingLimit, statements, billable, standing, window] = await Promise.all([
     clientExposure(db, id), querySales(u, { clientId: id, limit: 25 }),
     db.select().from(schema.approvalRequests).where(and(eq(schema.approvalRequests.entityId, id), eq(schema.approvalRequests.status, "pending"))).orderBy(desc(schema.approvalRequests.createdAt)),
     listStatements(db, id), billableBookings(db, id),
+    clientStanding(id),
+    from || to ? querySales(u, { clientId: id, from, to, limit: 1 }) : Promise.resolve(null),
   ]);
   const billableTotal = billable.reduce((s, b) => s + b.sell, 0);
   const ct = CLIENT_TYPE[c.type];
   const left = c.creditLimit - exposure;
+
+  // The figures on show: the picked window if one is set, otherwise lifetime.
+  const w = window ?? { margin: standing?.lifetime_profit ?? 0, sold: standing?.lifetime_sold ?? 0, cost: (standing?.lifetime_sold ?? 0) - (standing?.lifetime_profit ?? 0), total: standing?.lifetime_count ?? 0 };
+  const marginPct = w.sold > 0 ? (w.margin / w.sold) * 100 : 0;
+  const today = riyadhDate();
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const yearStart = `${today.slice(0, 4)}-01-01`;
+  const presetHref = (f?: string, tt?: string) => {
+    const p = new URLSearchParams();
+    if (f) p.set("from", f);
+    if (tt) p.set("to", tt);
+    const q = p.toString();
+    return `/adminwork/clients/${c.id}${q ? `?${q}` : ""}`;
+  };
+  const presets: { label: string; from?: string; to?: string }[] = [
+    { label: t("This month"), from: monthStart, to: today },
+    { label: t("This year"), from: yearStart, to: today },
+    { label: t("All time") },
+  ];
+  const activePreset = (p: { from?: string; to?: string }) => (p.from ?? "") === (from ?? "") && (p.to ?? "") === (to ?? "");
 
   return (
     <>
@@ -53,6 +82,35 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
       </header>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-4">
+          <Card>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <CardHead className="mb-0" title={t("Profitability")} hint={window ? t("Profit from {name} over the selected dates.", { name: c.name }) : t("Total profit earned from {name} so far.", { name: c.name })} />
+              <div className="flex flex-wrap gap-1.5">
+                {presets.map((p) => (
+                  <Link key={p.label} href={presetHref(p.from, p.to)} className={cx("rounded-full px-3 py-1 text-[12.5px] ring-1 transition", activePreset(p) ? "bg-ink text-bg ring-ink" : "text-ink-2 ring-line hover:ring-line-strong")}>{p.label}</Link>
+                ))}
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-4">
+              <div>
+                <div className="flex items-center gap-1.5 text-[12.5px] text-ink-3"><TrendingUp className="size-4" />{window ? t("Profit in range") : t("Lifetime profit")}</div>
+                <div className={cx("figure mt-1 text-[48px] leading-none", w.margin < 0 ? "text-glow-ember" : "")} dir="ltr">{sar(w.margin)}</div>
+                <div className="mt-1.5 text-[12.5px] text-ink-3 num" dir="ltr">{marginPct.toFixed(1)}% {t("of sold")}</div>
+              </div>
+              <div className="grid grid-cols-3 gap-x-6 gap-y-2">
+                <div><p className="text-[12px] text-ink-3">{t("Sold")}</p><p className="mt-0.5"><Money v={w.sold} muted /></p></div>
+                <div><p className="text-[12px] text-ink-3">{t("Cost")}</p><p className="mt-0.5"><Money v={w.cost} muted /></p></div>
+                <div><p className="text-[12px] text-ink-3">{t("Sales")}</p><p className="mt-0.5 num text-[15px] text-ink">{w.total}</p></div>
+              </div>
+            </div>
+            <form action={`/adminwork/clients/${c.id}`} className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+              <span className="text-[12.5px] text-ink-3">{t("Custom range")}</span>
+              <input type="date" name="from" defaultValue={from} className="field w-auto" aria-label={t("From")} />
+              <input type="date" name="to" defaultValue={to} className="field w-auto" aria-label={t("To")} />
+              <button className="h-[42px] rounded-full bg-ink px-5 text-[13.5px] text-bg">{t("Apply")}</button>
+              {window && <Link href={`/adminwork/clients/${c.id}`} className="px-2 text-[13px] text-ink-3 hover:text-ink">{t("Clear")}</Link>}
+            </form>
+          </Card>
           <Card pad={false}>
             <div className="p-6 pb-3"><CardHead className="mb-0" title={t("Recent sales")} hint={t("{n} in total", { n: sales.total })} /></div>
             <Table>
